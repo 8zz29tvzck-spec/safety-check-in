@@ -43,7 +43,7 @@ function draw(d) {
   screen('home');
   $('title').textContent = title; $('detail').textContent = detail; $('now').classList.toggle('warn', !!warn);
   $('ok').disabled = waiting;
-  show($('ok'), s.phase !== 'paused'); show($('resume'), s.phase === 'paused'); show($('help'), !s.live);
+  show($('ok'), s.phase !== 'paused'); show($('resume'), s.phase === 'paused'); show($('help'), !s.live); show($('ownText'), s.live && s.sos);
   $('quick').disabled = s.quick || !['wait', 'paused'].includes(s.phase);
   $('quick').textContent = s.quick ? 'Quick test running' : 'Start a quick test';
   show($('stale'), d.lastRun && d.now - d.lastRun > 200000);
@@ -107,6 +107,8 @@ $('quick').onclick = () => act('quickTest', {}, 'Quick test started. The first m
 $('help').onclick = () => $('helpBox').showModal();
 $('helpNo').onclick = () => $('helpBox').close();
 $('helpYes').onclick = () => { $('helpBox').close(); act('sos', {}, 'Test sent.'); };
+// Opens the phone's own Messages app. Apple needs the user to choose who and tap Send.
+document.querySelectorAll('.ownText').forEach(b => { b.onclick = () => { location.href = `sms:?&body=${encodeURIComponent('TEST from my check-in app: I need help. Please call me now.')}`; }; });
 $('settings').oninput = e => { e.currentTarget.dataset.edited = '1'; };
 $('settings').onsubmit = async e => { e.preventDefault(); const f = e.target; if (await act('settings', Object.fromEntries(new FormData(f)), 'Settings saved.')) delete f.dataset.edited; };
 $('pause').onsubmit = e => { e.preventDefault(); act('pause', Object.fromEntries(new FormData(e.target)), 'Check-ins are paused.'); };

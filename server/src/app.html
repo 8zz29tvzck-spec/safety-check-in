@@ -3,7 +3,7 @@
 <main>
 <p id="loading">Loading</p>
 <div id="install" hidden><h1>Add this to your Home Screen</h1><p>iPhone only allows notifications for apps on the Home Screen.</p><ol><li>Tap the Share button in Safari.</li><li>Choose Add to Home Screen, then Add.</li><li>Open Check-in test from your Home Screen.</li></ol><p class="quiet">Enter your setup code there, not here.</p></div>
-<div id="setup" hidden><h1>Set up your test</h1><p>Every message comes to this phone only, including the ones your contacts would get. Your pretend contacts are Kim and Jordan.</p>
+<div id="setup" hidden><h1>Set up your test</h1><p>Every message comes to this phone only, as a notification, including the ones your contacts would get. Your pretend contacts are Kim, who has the app, and Jordan, who only gets texts.</p>
 <form id="setupForm"><label>Setup code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
 <label>Your first name<input name="name" autocomplete="given-name" maxlength="30" required></label>
 <label>Check in every day by<input name="time" type="time" value="09:00" required></label>
@@ -17,9 +17,10 @@
 <p id="said" role="status" class="small"></p><p id="problem" role="alert" class="error"></p>
 <button id="ok" class="main big">I'm OK</button>
 <button id="resume" hidden>Resume check-ins</button>
+<button id="ownText" class="ownText" hidden>Also text from this phone</button>
 <button id="help" class="alarm">Test Get help now</button>
 <p class="quiet small">This is a test. It never contacts emergency services. In real danger call 000.</p>
-<h2>Try it</h2><p>The quick test runs a missed check-in in about seven minutes. Lock your phone and leave the messages unanswered to see every step.</p><button id="quick">Start a quick test</button>
+<h2>Try it</h2><p>The quick test runs a missed check-in in about seven minutes. Lock your phone and leave the messages unopened to see every step. Kim gets a text only if the app message isn't opened.</p><button id="quick">Start a quick test</button>
 <h2>Messages</h2><ul id="messages" class="log"></ul>
 <h2>Settings</h2>
 <details><summary>Change time or response time</summary><form id="settings"><label>Check in every day by<input name="time" type="time" required></label><label>Time to respond<select name="grace"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label><button>Save changes</button></form></details>
@@ -27,5 +28,5 @@
 <details><summary>History</summary><ul id="events" class="log"></ul></details>
 </div>
 <dialog id="pinBox" aria-labelledby="pinTitle"><form id="pinForm"><h2 id="pinTitle">Enter your PIN</h2><label>PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label><p class="error" role="alert"></p><button class="main">Continue</button><button type="button" id="pinNo">Cancel</button></form></dialog>
-<dialog id="helpBox" aria-labelledby="helpTitle"><h2 id="helpTitle">Test Get help now?</h2><p>Your first pretend contact's message comes to this phone straight away.</p><button id="helpYes" class="main">Send the test</button><button id="helpNo">Cancel</button></dialog>
+<dialog id="helpBox" aria-labelledby="helpTitle"><h2 id="helpTitle">Test Get help now?</h2><p>Your first pretend contact's message comes to this phone straight away.</p><button id="helpYes" class="main">Send the test</button><p>With no data, you can text a contact from your own phone. It opens Messages, and nothing goes until you tap Send.</p><button class="ownText">Text from this phone</button><button id="helpNo">Cancel</button></dialog>
 </main></body></html>

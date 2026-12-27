@@ -1,8 +1,9 @@
 // When each step happens, in minutes. Change timings here.
+// textAfter: how long a contact who has the app gets to open the notification before we pay for a text.
 export const TIMING = {
-  normal: { remindBefore: 10, lastWarningBefore: 5, nextContactAfter: 5, updateAfter: 30, updateGrace: 10, repeatFor: 120, slowRepeat: 60, minimumWarning: 5 },
-  // The quick test runs the same steps in about six minutes.
-  quick: { remindBefore: 1, grace: 3, lastWarningBefore: 1, nextContactAfter: 1, updateAfter: 3, updateGrace: 1, repeatFor: 6, slowRepeat: 60, minimumWarning: 1 }
+  normal: { remindBefore: 10, lastWarningBefore: 5, textAfter: 2, nextContactAfter: 5, updateAfter: 30, updateGrace: 10, repeatFor: 120, slowRepeat: 60, minimumWarning: 5 },
+  // The quick test runs the same steps in about seven minutes.
+  quick: { remindBefore: 1, grace: 3, lastWarningBefore: 1, textAfter: 1, nextContactAfter: 2, updateAfter: 3, updateGrace: 2, repeatFor: 6, slowRepeat: 60, minimumWarning: 1 }
 };
 
 // What each message says. Change wording here.
@@ -56,11 +57,25 @@ function talk(s, kind, extra = {}) {
 // Each message has its own number, kept in the saved state. A step that runs twice gives the same number, so it is stored and sent once.
 const number = s => s.seq = (s.seq || 0) + 1;
 const toUser = (s, kind) => ({ id: number(s), to: 'user', kind, ...talk(s, kind) });
-const toContact = (s, i, kind, extra) => ({ id: number(s), to: 'contact', contact: i, run: s.run, kind, ...talk(s, kind, extra) });
+const toContact = (s, i, kind, extra, by = 'app') => ({ id: number(s), to: 'contact', contact: i, run: s.run, kind, by, ...talk(s, kind, extra) });
+
+// Contacts with the app get a free notification. Those without it, or who haven't opened one yet, get a text.
+const reach = (s, i) => s.contacts[i].app && (!s.told.includes(i) || s.opened.includes(i)) ? 'app' : 'text';
+// Asks a contact to act. A text follows if the notification isn't opened in time.
+function ask(s, i, kind, now, out) {
+  const by = reach(s, i);
+  s.texts = s.texts.filter(t => t.i !== i);
+  if (by === 'app') s.texts.push({ i, kind, at: now + timing(s).textAfter * MIN });
+  out.messages.push(toContact(s, i, kind, {}, by));
+  return by;
+}
+export const nextAt = s => Math.min(s.next, ...s.texts.map(t => t.at));
+export function open(s, i) { s.texts = s.texts.filter(t => t.i !== i); if (!s.opened.includes(i)) s.opened.push(i); return { events: [`${s.contacts[i].name} opened the alert`] }; }
+export const unopened = (s, i) => !s.opened.includes(i) || s.texts.some(t => t.i === i);
 
 function schedule(s, after) {
   const due = nextDue(s.time, s.tz, after);
-  Object.assign(s, { phase: 'wait', due, next: due - TIMING.normal.remindBefore * MIN, quick: false, sos: false, turn: -1, told: [], cant: [], alertedAt: 0, alertAt: 0, undo: null, handler: -1 });
+  Object.assign(s, { phase: 'wait', due, next: due - TIMING.normal.remindBefore * MIN, quick: false, sos: false, turn: -1, told: [], opened: [], texts: [], cant: [], alertedAt: 0, alertAt: 0, undo: null, handler: -1 });
   s.run = s.runs = (s.runs || 0) + 1;
 }
 
@@ -70,16 +85,21 @@ function alertNext(s, now, out) {
   let i = (s.turn + 1) % n;
   while (s.cant.includes(i)) i = (i + 1) % n;
   const again = s.told.includes(i);
-  if (!again) s.told.push(i);
   s.alertedAt ||= now;
   Object.assign(s, { phase: 'alert', turn: i, handler: -1, next: now + (now - s.alertedAt >= t.repeatFor * MIN ? t.slowRepeat : t.nextContactAfter) * MIN });
-  out.messages.push(toContact(s, i, again ? 'again' : s.sos ? 'sos' : 'alert'));
-  out.events.push(`${s.contacts[i].name} alerted${again ? ' again' : ''}`);
+  const by = ask(s, i, again ? 'again' : s.sos ? 'sos' : 'alert', now, out);
+  if (!again) s.told.push(i);
+  out.events.push(`${s.contacts[i].name} alerted${again ? ' again' : ''} by ${by === 'app' ? 'notification' : 'text'}`);
 }
 
 // Runs every step that is due. Late steps keep a warning gap, so a server delay never skips straight to alerting contacts.
 export function advance(state, now) {
   const s = structuredClone(state), out = { messages: [], events: [] };
+  for (const t of s.texts.filter(t => t.at <= now)) {
+    out.messages.push(toContact(s, t.i, t.kind, {}, 'text'));
+    out.events.push(`${s.contacts[t.i].name} sent a text, because the notification was not opened`);
+  }
+  s.texts = s.texts.filter(t => t.at > now);
   for (let i = 0; i < 6 && s.next && s.next <= now; i++) {
     const t = timing(s), gap = planned => Math.max(planned, now + t.minimumWarning * MIN);
     const end = s.due + t.grace * MIN;
@@ -98,7 +118,7 @@ export function advance(state, now) {
     } else if (s.phase === 'last') alertNext(s, now, out);
     else if (s.phase === 'alert') alertNext(s, now, out);
     else if (s.phase === 'handling') {
-      if (!s.asked) { s.asked = true; s.next = now + t.updateGrace * MIN; out.messages.push(toContact(s, s.handler, 'update')); out.events.push(`${s.contacts[s.handler].name} asked for an update`); }
+      if (!s.asked) { s.asked = true; s.next = now + t.updateGrace * MIN; ask(s, s.handler, 'update', now, out); out.events.push(`${s.contacts[s.handler].name} asked for an update`); }
       else { s.turn = s.handler; alertNext(s, now, out); }
     } else break;
     if (s.next > now) break;
@@ -107,7 +127,7 @@ export function advance(state, now) {
 }
 
 function resolve(s, now, kind, who, out, skip = -1) {
-  s.told.filter(i => i !== skip).forEach(i => out.messages.push(toContact(s, i, kind, { who })));
+  s.told.filter(i => i !== skip).forEach(i => out.messages.push(toContact(s, i, kind, { who }, reach(s, i))));
 }
 
 export const actions = {
@@ -155,21 +175,22 @@ export const actions = {
     const out = { messages: [], events: [] }, who = s.contacts[i].name, t = timing(s);
     if (action === 'undo') {
       if (!s.undo || s.undo.by !== i || now > s.undo.until) return { error: 'This can no longer be undone.' };
-      const old = s.undo.state, { seq, runs } = s; Object.keys(s).forEach(k => { delete s[k]; }); Object.assign(s, old, { seq, runs, handler: i, turn: i, phase: 'handling', asked: false, next: now + t.updateAfter * MIN });
+      const old = s.undo.state, { seq, runs } = s; Object.keys(s).forEach(k => { delete s[k]; }); Object.assign(s, old, { seq, runs, handler: i, turn: i, phase: 'handling', asked: false, texts: [], next: now + t.updateAfter * MIN });
       resolve(s, now, 'reopened', who, out, i); out.cancel = 'all'; out.events.push(`${who} undid the all clear`);
       return out;
     }
     if (!isLive(s) || !s.told.includes(i)) return { error: 'This alert has ended.' };
+    if (!s.opened.includes(i)) s.opened.push(i);
     if (action === 'handle') {
       if (s.phase === 'handling' && s.handler !== i) return { error: `${s.contacts[s.handler].name} is already handling this.` };
       const fresh = s.phase !== 'handling';
-      Object.assign(s, { phase: 'handling', handler: i, turn: i, asked: false, cant: s.cant.filter(x => x !== i), next: now + t.updateAfter * MIN });
+      Object.assign(s, { phase: 'handling', handler: i, turn: i, asked: false, cant: s.cant.filter(x => x !== i), texts: [], next: now + t.updateAfter * MIN });
       if (fresh) resolve(s, now, 'handling', who, out, i);
       out.events.push(fresh ? `${who} is handling it` : `${who} is still checking`);
     } else if (action === 'cant') {
       if (s.phase === 'handling' && s.handler !== i) return { error: 'Someone else is handling this.' };
       if (s.cant.includes(i)) return { events: [] };
-      s.cant.push(i); out.events.push(`${who} can't help`);
+      s.cant.push(i); s.texts = s.texts.filter(x => x.i !== i); out.events.push(`${who} can't help`);
       if (s.cant.length === s.contacts.length) { Object.assign(s, { phase: 'alert', handler: -1, next: now + t.nextContactAfter * MIN }); out.events.push('Nobody can help yet. Trying everyone again soon'); }
       else if (s.turn === i) alertNext(s, now, out);
     } else if (action === 'safe') {

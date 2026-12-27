@@ -2,6 +2,8 @@
 
 Runs the real timers and alert rules for one person. Every message, including the ones meant for contacts, goes only to that person's own phone as a notification. It sends no texts, makes no calls and never contacts emergency services.
 
+Contacts marked `app: true` get a notification first, and a text only if they haven't opened it after `textAfter` minutes. Others get a text straight away. In this test both kinds arrive as notifications labelled TEST.
+
 - `src/rules.js`: the timings (`TIMING`), the wording (`WORDS`) and the alert steps. Change these here.
 - `src/worker.js`: saves the state, sends the messages, serves the pages. A timer runs it every minute.
 - `src/push.js`: encrypts and signs phone notifications.

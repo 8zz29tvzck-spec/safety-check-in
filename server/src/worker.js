@@ -1,4 +1,4 @@
-import { actions, advance, isLive, clockText, nextDue } from './rules.js';
+import { actions, advance, clockText, isLive, nextAt, nextDue, open, unopened } from './rules.js';
 import { allowedEndpoint, b64, encrypt, publicKey, signToken } from './push.js';
 import app from './app.html';
 import contact from './contact.html';
@@ -49,10 +49,10 @@ async function linkFor(env, m) {
 // Saves the new state and its messages together, and only if nobody else changed the state first.
 async function save(env, before, s, out, now) {
   const writer = crypto.randomUUID(), guard = 'WHERE EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)', work = [];
-  work.push(env.DB.prepare('UPDATE state SET data = ?, version = version + 1, writer = ?, next_at = ? WHERE id = 1 AND version = ?').bind(JSON.stringify(s), writer, s.next, before.version));
+  work.push(env.DB.prepare('UPDATE state SET data = ?, version = version + 1, writer = ?, next_at = ? WHERE id = 1 AND version = ?').bind(JSON.stringify(s), writer, nextAt(s), before.version));
   if (out.cancel) work.push(env.DB.prepare(`UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' ${out.cancel === 'all' ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)`).bind(writer));
   for (const m of out.messages || []) {
-    const title = m.to === 'contact' ? `TEST, to ${s.contacts[m.contact].name}: ${m.title}` : m.title;
+    const title = m.to === 'contact' ? `TEST, ${m.by === 'app' ? 'app message' : 'text'} to ${s.contacts[m.contact].name}: ${m.title}` : m.title;
     work.push(env.DB.prepare(`INSERT OR IGNORE INTO outbox (id, kind, title, body, link, created, next_try) SELECT ?, ?, ?, ?, ?, ?, ? ${guard}`).bind(m.id, m.kind, title, m.body, await linkFor(env, m), now, now, writer));
   }
   for (const e of out.events || []) work.push(env.DB.prepare(`INSERT INTO events (at, text) SELECT ?, ? ${guard}`).bind(now, e, writer));
@@ -74,7 +74,7 @@ async function change(env, now, step) {
 
 async function tick(env, now) {
   const due = await env.DB.prepare('SELECT 1 AS yes FROM state WHERE id = 1 AND next_at <= ?').bind(now).first();
-  if (due) await change(env, now, s => s.next <= now ? advance(s, now) : null);
+  if (due) await change(env, now, s => nextAt(s) <= now ? advance(s, now) : null);
   await flush(env, now);
 }
 
@@ -129,7 +129,7 @@ async function view(env, now) {
     env.DB.prepare('SELECT COUNT(*) AS n FROM subs').first('n')
   ]);
   const { undo, contacts, ...s } = row.state;
-  return { now, lastRun: +last || 0, phones: subs, state: { ...s, live: isLive(s), first: contacts[0].name, contact: s.turn >= 0 ? contacts[s.turn].name : '', nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil) : s.due }, contacts: contacts.map(c => c.name), events: events.results, messages: msgs.results };
+  return { now, lastRun: +last || 0, phones: subs, state: { ...s, live: isLive(s), first: contacts[0].name, contact: s.turn >= 0 ? contacts[s.turn].name : '', nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil) : s.due }, contacts, events: events.results, messages: msgs.results };
 }
 
 const clean = (v, fallback) => (String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 30) || fallback);
@@ -140,7 +140,7 @@ const post = {
     if (await load(env)) await checkSecret(env, 'pin', b.pin, now);
     else {
       try { new Intl.DateTimeFormat('en-AU', { timeZone: b.tz }); if (!b.tz) throw 0; } catch { throw new Problem('Your time zone was not recognised.'); }
-      const s = { name: clean(b.name, 'You'), tz: b.tz, time: '09:00', grace: 30, contacts: [{ name: 'Kim' }, { name: 'Jordan' }], phase: 'wait' };
+      const s = { name: clean(b.name, 'You'), tz: b.tz, time: '09:00', grace: 30, contacts: [{ name: 'Kim', app: true }, { name: 'Jordan' }], phase: 'wait' };
       const out = actions.settings(s, now, b);
       if (out.error) throw new Problem(out.error);
       await setMeta(env, 'pin', await seal(env, `pin:${b.pin}`));
@@ -174,6 +174,7 @@ async function contactView(env, req, b, now) {
   if (!sig || !same(sig, await seal(env, `contact:${i}.${run}`))) throw new Problem('This link is not right. Open it again from the message.', 404);
   const at = +i, mine = s => s.run === +run;
   if (b) await change(env, now, s => mine(s) || (b.action === 'undo' && s.undo?.state.run === +run) ? actions.contact(s, now, { i: at, action: b.action }) : { error: 'This alert has ended.' });
+  else await change(env, now, s => mine(s) && isLive(s) && s.told.includes(at) && unopened(s, at) ? open(s, at) : null);
   const s = (await load(env)).state, live = isLive(s) && mine(s), told = live && s.told.includes(at);
   return { now, name: s.name, you: s.contacts[at].name, live: told, sos: s.sos, due: clockText(s.due, s.tz), zone: s.tz, handling: s.phase === 'handling' ? (s.handler === at ? 'you' : s.contacts[s.handler].name) : '', cant: !!s.cant?.includes(at), canUndo: !live && s.undo?.by === at && s.undo.state.run === +run && s.undo.until > now };
 }

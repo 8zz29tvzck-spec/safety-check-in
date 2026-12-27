@@ -62,12 +62,12 @@ test('other sites, other push hosts and other pages are refused', async () => {
 test('a missed check-in sends each message once, even when the timer runs three times at once', async () => {
   assert.equal((await subscribe()).d.phones, 1);
   const { due } = await state(); await setNow(due - 11 * MIN); await minutes(47, 3);
-  assert.deepEqual(titles(), ['Check-in due soon', 'Are you OK?', 'Last warning', 'TEST, to Kim: Alex missed a check-in', 'TEST, to Jordan: Alex missed a check-in']);
+  assert.deepEqual(titles(), ['Check-in due soon', 'Are you OK?', 'Last warning', 'TEST, app message to Kim: Alex missed a check-in', 'TEST, text to Kim: Alex missed a check-in', 'TEST, text to Jordan: Alex missed a check-in']);
   assert.match(got[1].body, /9:00 am.*Kim at 9:30 am/);
 });
 test('the alert survives a restart', async () => {
   await mf.dispose(); boot(); db = await mf.getD1Database('DB'); got = [];
-  assert.equal((await state()).phase, 'alert'); await minutes(5); assert.deepEqual(titles(), ['TEST, to Kim: Still no answer from Alex']);
+  assert.equal((await state()).phase, 'alert'); await minutes(5); assert.deepEqual(titles(), ['TEST, text to Kim: Still no answer from Alex']);
 });
 test('a contact link works for that contact and alert only', async () => {
   const h = link(got[0]); const keep = cookie; cookie = '';
@@ -75,14 +75,14 @@ test('a contact link works for that contact and alert only', async () => {
   assert.equal((await call('/api/contact', null, { 'x-link': h['x-link'].replace(/^0/, '1') })).status, 404);
   assert.equal((await call('/api/contact', null, { 'x-link': 'x' })).status, 404);
   got = []; r = await call('/api/contact', { action: 'handle' }, h); assert.equal(r.d.handling, 'you');
-  cookie = keep; await cron(); assert.deepEqual(titles(), ['TEST, to Jordan: Kim is handling it']);
+  cookie = keep; await cron(); assert.deepEqual(titles(), ['TEST, text to Jordan: Kim is handling it']);
 });
 test('checking in during an alert needs the PIN, then everyone is told', async () => {
   const h = got[0]; got = [];
   assert.deepEqual((await act('checkIn')).d, { needsPin: true }); assert.equal((await act('checkIn', { pin: '0000' })).status, 403);
   assert.equal((await state()).phase, 'handling');
   assert.equal((await act('checkIn', { pin: PIN })).d.state.phase, 'wait');
-  assert.deepEqual(titles(), ['TEST, to Kim: All clear', 'TEST, to Jordan: All clear']);
+  assert.deepEqual(titles(), ['TEST, app message to Kim: All clear', 'TEST, text to Jordan: All clear']);
   assert.equal((await call('/api/contact', null, link(h))).d.live, false);
   assert.equal((await call('/api/contact', { action: 'safe' }, link(h))).status, 409);
 });
@@ -97,7 +97,7 @@ test('checking in stops messages that have not gone out yet', async () => {
 test('messages wait when a phone is no longer registered, and go when it is back', async () => {
   mode = 410; await act('sos'); assert.equal((await call('/api/status')).d.phones, 0); mode = 201; got = [];
   await minutes(1); assert.deepEqual(got, []); assert.match((await call('/api/status')).d.messages[0].error, /No phone/);
-  await subscribe(); await minutes(2); assert.ok(titles().includes('TEST, to Kim: Alex needs help'));
+  await subscribe(); await minutes(2); assert.ok(titles().includes('TEST, app message to Kim: Alex needs help'));
 });
 test('"safe" can be undone from the same link', async () => {
   const kim = link(got.find(g => /to Kim/.test(g.title))); 
