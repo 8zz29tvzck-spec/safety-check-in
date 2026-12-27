@@ -9,7 +9,7 @@ export default class Component extends Base {
     return { a: 'welcome', phase: 'setup', mobile: '0491 570 006', sched: 'daily', time: '09:00', every: '12', grace: 15, method: 'tap', pin: '1234', pinErr: '', entry: '', pinBad: false, faceBad: false,
       addr: '14 Sample Street, Newtown NSW', med: 'Asthma', acc: 'Spare key at unit 4', care: 'Biscuit the cat, fed twice a day', trip: '', vault: [], item: null, itemErr: '', sure: false, sos: false, stage: '', rule: 30, hold: 0, proved: {}, openNote: '', letter: null, perm: { alarm: true, notes: true, place: true }, sent: false, order: ['Mia', 'Sam'], answer: { Mia: '', Sam: '' }, tested: false,
       paused: false, pauseFor: 24, tell: true, toldPause: false, ended: false, silent: false, edit: false, clock: 600, last: 542, covered: 0, dueAt: 0,
-      left: 900, who: 'Mia', c: 'inbox', box: { Mia: [], Sam: [] }, told: [], turn: '', called: false, rang: false, undo: null, by: '', moved: null, move: 60, want: '', askOk: true, ask: null, days: [0, 1, 2, 3, 4, 5, 6], note: null, draft: { kind: 'text', text: '', secs: 0, rec: false }, noteErr: '', played: '', sms: '', smsLast: '', doneMsg: '', log: [] };
+      left: 900, who: 'Mia', c: 'inbox', box: { Mia: [], Sam: [] }, told: [], turn: '', called: false, rang: false, undo: null, by: '', timer: null, timerFor: 60, timerPlan: '', moved: null, move: 60, want: '', askOk: true, ask: null, days: [0, 1, 2, 3, 4, 5, 6], note: null, draft: { kind: 'text', text: '', secs: 0, rec: false }, noteErr: '', played: '', sms: '', smsLast: '', doneMsg: '', log: [] };
   }
   componentDidMount() {
     this.size = () => { const n = window.innerWidth < 780; if (n !== this.state.narrow) this.setState({ narrow: n }); };
@@ -45,7 +45,9 @@ export default class Component extends Base {
   get dayNames() { return ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']; }
   weekday(t) { return ((Math.floor(t / 1440) % 7) + 7) % 7; }
   dueBase() { const s = this.state; return s.moved && s.moved.to > s.clock && s.moved.from > s.covered ? s.moved.from : this.next(Math.max(s.clock, s.covered)); }
-  due() { const s = this.state, b = this.dueBase(); return s.moved && s.moved.from === b ? s.moved.to : b; }
+  due() { const s = this.state, d = this.daily(); return s.timer && s.timer.at < d ? s.timer.at : d; }
+  timed() { const s = this.state; return !!s.timer && s.phase !== 'idle' && s.dueAt === s.timer.at; }
+  daily() { const s = this.state, b = this.dueBase(); return s.moved && s.moved.from === b ? s.moved.to : b; }
   clockText(t) { const m = ((t % 1440) + 1440) % 1440, h = Math.floor(m / 60); return (h % 12 || 12) + ':' + String(m % 60).padStart(2, '0') + '\u00a0' + (h < 12 ? 'am' : 'pm'); }
   when(t) {
     const d = Math.floor(t / 1440) - Math.floor(this.state.clock / 1440);
@@ -91,9 +93,9 @@ export default class Component extends Base {
   }
   clear(by) {
     const s = this.state;
-    this.setState({ phase: 'clear', c: by ? 'cleared' : 'inbox', by, turn: '', a: by ? 'home' : 'done', entry: '', covered: Math.max(s.covered, s.dueAt), last: by ? s.last : s.clock, note: by ? s.note : null, ask: null, ended: s.sched === 'once' && !s.sos,
+    this.setState({ phase: 'clear', c: by ? 'cleared' : 'inbox', by, turn: '', a: by ? 'home' : 'done', entry: '', covered: this.timed() ? s.covered : Math.max(s.covered, s.dueAt), timer: this.timed() ? null : s.timer, last: by ? s.last : s.clock, note: by ? s.note : null, ask: null, ended: s.sched === 'once' && !s.sos,
       doneMsg: 'We told everyone who was alerted that you are safe.',
-      undo: by ? { phase: s.phase, a: 'late', turn: s.turn, told: s.told, log: s.log, ended: false, covered: s.covered } : null,
+      undo: by ? { phase: s.phase, a: 'late', turn: s.turn, told: s.told, log: s.log, ended: false, covered: s.covered, timer: s.timer } : null,
       log: this.addLog('All clear', by ? 'Marked safe by ' + by : 'You checked in late'),
       box: this.post(by ? s.box : this.answerAsk(s.box, s.told), s.told, { t: by ? 'All clear. ' + by + ' has confirmed Alex is safe.' : 'All clear. Alex has checked in and is safe. Thank you.' }) });
   }
@@ -105,6 +107,7 @@ export default class Component extends Base {
   success() {
     const s = this.state;
     if (s.want) return this.apply(s.want);
+    if (s.phase !== 'silent' && !this.live() && this.timed()) return this.apply('timer');
     if (this.live()) return this.clear('');
     if (s.phase === 'silent') {
       const gone = s.stage === 'released', list = this.ready();
@@ -114,7 +117,7 @@ export default class Component extends Base {
     }
     const once = s.sched === 'once', early = s.phase === 'idle', done = early && !once ? s.covered : early ? this.due() : s.dueAt;
     this.setState({ phase: 'idle', a: 'done', entry: '', ended: once, last: s.clock, covered: done, note: null, ask: null, box: this.answerAsk(s.box, []), log: this.addLog('Checked in', s.clock),
-      doneMsg: once ? 'Your timer has finished. Nobody was alerted.' : 'Your next check-in is ' + (early ? 'still ' : '') + this.low(this.when(early ? this.due() : this.next(Math.max(done, s.clock)))) + '.' });
+      doneMsg: once ? 'Your timer has finished. Nobody was alerted.' : early && s.timer ? 'Your timer is still running until ' + this.clockText(s.timer.at) + '.' : 'Your next check-in is ' + (early ? 'still ' : '') + this.low(this.when(early ? this.due() : this.next(Math.max(done, s.clock)))) + '.' });
   }
   answerAsk(box, skip) {
     const s = this.state;
@@ -127,6 +130,7 @@ export default class Component extends Base {
   }
   apply(want) {
     const s = this.state;
+    if (want === 'timer') return this.setState({ want: '', entry: '', phase: 'idle', a: 'done', timer: null, ask: null, note: null, last: s.clock, log: this.addLog('Timer ended', s.clock), box: this.answerAsk(s.box, []), doneMsg: 'Your timer has ended. Your next check-in is ' + this.low(this.when(this.daily())) + '.' });
     if (want === 'pause') return this.setState({ want: '', entry: '', paused: true, a: 'home', phase: 'idle', toldPause: s.tell, log: this.addLog('Paused', s.tell ? 'Contacts told' : 'Contacts not told'), box: s.tell ? this.post(s.box, this.ready(), { t: 'Alex has paused safety check\u2011ins. They resume ' + this.low(this.when(s.clock + s.pauseFor * 60)) + '. You will not get alerts before then.' }) : s.box });
     const from = this.dueBase();
     this.setState({ want: '', entry: '', a: 'home', phase: 'idle', moved: { from, to: from + s.move }, log: this.addLog('Check-in moved', from + s.move) });
@@ -189,7 +193,7 @@ export default class Component extends Base {
     const mine = (P === 'handling' || P === 'nudge') && s.turn === W;
     const status = n => ({ yes: 'Accepted', no: 'Declined', gone: 'Removed' }[s.answer[n]] || (s.sent ? 'Invited' : 'Not invited yet'));
     const is = {}, cv = {}, go = {};
-    ['welcome', 'mobile', 'sched', 'verify', 'perms', 'details', 'contacts', 'waiting', 'test', 'home', 'pin', 'face', 'done', 'alarm', 'late', 'pause', 'settings', 'people', 'sos', 'vault', 'item', 'silence', 'more', 'note', 'sms'].forEach(n => { is[n] = s.a === n; go[n] = set({ a: n }); });
+    ['welcome', 'mobile', 'sched', 'verify', 'perms', 'details', 'contacts', 'waiting', 'test', 'home', 'pin', 'face', 'done', 'alarm', 'late', 'pause', 'settings', 'people', 'sos', 'vault', 'item', 'silence', 'more', 'note', 'sms', 'timer'].forEach(n => { is[n] = s.a === n; go[n] = set({ a: n }); });
     ['inbox', 'invite', 'alert', 'confirm', 'cleared', 'script', 'hold', 'release', 'letter'].forEach(n => { cv[n] = s.c === n; });
     const others = list.filter(n => n !== s.turn), nextUp = others[0] || s.turn;
     const left = this.rules().find(x => x > s.rule), due = s.vault.filter(v => v.rule === s.rule), it = s.item || { to: [], kind: 'file', rule: 30, name: '', body: '' };
@@ -201,18 +205,18 @@ export default class Component extends Base {
     const now = P === 'silent' ? (s.stage === 'warn' ? 'Alex has been silent for ' + this.days(s.rule + s.hold - 2) + '. Everyone gets a final warning before anything is released.' : s.stage === 'hold' ? s.holder + ' put the release on hold for 7 days.' : due.length ? 'The files and messages were released only to the people Alex chose.' : 'Alex had nothing set to be released.') + (s.stage === 'released' && !left ? ' Alex can still check in to turn off the links.' : '')
       : P === 'setup' ? (s.a === 'waiting' && !list.length ? "Alex has invited Mia and Sam. Open the invitation on the contact's phone and accept it." : 'Alex is setting up the app. Work through the steps on Alex\'s phone.')
       : s.ask && P === 'idle' ? s.ask + ' has asked if Alex is OK. ' + (s.asked ? 'There was no answer in 30 minutes, so ' + s.ask + ' has been told.' : 'Alex can answer by checking in.')
-      : s.paused ? 'Check-ins are paused, so no alerts will go out.' : P === 'idle' ? (s.ended ? "Alex's timer has finished. Nothing else is due." : 'All is well. Alex can check in early or wait for the reminder.')
+      : s.paused ? 'Check-ins are paused, so no alerts will go out.' : P === 'idle' ? (s.ended ? "Alex's timer has finished. Nothing else is due." : s.timer ? 'Alex has a timer running as well as the usual check-ins.' : 'All is well. Alex can check in early or wait for the reminder.')
       : { reminder: 'A check-in is due in 10 minutes and Alex has a reminder.', grace: 'Alex missed the check-in. ' + (s.perm.alarm ? 'The alarm is ringing' : 'The phone alarm is off, so only notifications appear') + ", and contacts haven't been alerted yet.", text: 'Five minutes are left. Alex has also been sent a text message.',
         alert: s.turn + ' has been texted and called. See what arrives on the contact\'s phone.', handling: s.turn + ' has taken responsibility for finding Alex.', nudge: s.turn + ' has gone quiet, so the app has asked for an update.', clear: 'The alert is over. Everyone who was alerted has been told.' }[P];
     const skipLabel = P === 'silent' ? { warn: 'Skip 2 days to the release', hold: 'Skip to the end of the hold', released: left ? 'Skip to the next release' : '' }[s.stage] : s.paused ? 'Skip to the end of the pause' : P === 'setup' || (P === 'idle' && s.ended) ? '' : P === 'idle' && s.ask && !s.asked ? 'Skip 30 minutes with no answer' : { idle: 'Skip to the reminder', reminder: 'Skip to a missed check-in', grace: 'Skip to the last 5 minutes', text: 'Skip to the end of the timer', alert: 'Skip 5 minutes with no answer', handling: 'Skip 30 minutes with no update', nudge: 'Skip 10 minutes with no answer', clear: 'Finish this alert' }[P];
     const home = s.paused ? { tag: 'Paused', bg: '#FDEBDD', fg: '#B8400A', k: 'Check-ins resume', big: this.when(s.clock + s.pauseFor * 60) } : s.ended ? { tag: 'No timer running', bg: '#E9EDF1', fg: '#14263B', k: 'Your last timer', big: 'Finished' }
-      : P === 'reminder' ? { tag: 'Check-in due soon', bg: '#FDEBDD', fg: '#B8400A', k: 'Please check in by', big: this.when(s.dueAt) } : { tag: 'Protected', bg: '#E6EFF8', fg: '#1B5FA8', k: 'Next check-in', big: this.when(this.due()) };
+      : P === 'reminder' ? { tag: 'Check-in due soon', bg: '#FDEBDD', fg: '#B8400A', k: this.timed() ? 'Your timer ends' : 'Please check in by', big: this.when(s.dueAt) } : { tag: 'Protected', bg: '#E6EFF8', fg: '#1B5FA8', k: s.timer && this.due() === s.timer.at ? 'Your timer ends' : 'Next check-in', big: this.when(this.due()) };
     const chain = ['mobile', 'sched', 'verify', 'perms', 'details', 'contacts'], to = n => () => this.setState({ a: s.edit ? 'settings' : n, edit: false });
     const names = list.join(' and '), people = { Mia: 'Mia Taylor, sister', Sam: 'Sam Lee, friend' };
     const text = k => e => this.setState({ [k]: e.target.value });
     const flip = k => () => this.setState({ perm: { ...s.perm, [k]: !s.perm[k] } });
     const answer = v => () => { const a = { ...s.answer, [W]: v }; this.setState({ answer: a, c: 'inbox', box: this.post(s.box, [W], { t: v === 'yes' ? 'Thank you. You are now a trusted contact for Alex.' : 'You declined. Alex has been told. You can still open the invitation if you change your mind.' }) }); };
-    const openAlert = set({ c: 'alert', played: '' }), count = s.box.Mia.length + s.box.Sam.length;
+    const openAlert = set({ c: 'alert', played: '' }), idle = P === 'idle' && !s.paused && !s.ended, count = s.box.Mia.length + s.box.Sam.length;
     return {
       refA: this.refA = this.refA || (e => { this.elA = e; }), refC: this.refC = this.refC || (e => { this.elC = e; }),
       is, cv, go, now, skipLabel, home, pin: s.pin, mobile: s.mobile, who: W, narrow: s.narrow,
@@ -222,7 +226,9 @@ export default class Component extends Base {
       zoom: s.big ? 1.2 : 1, big: s.big, flipBig: set({ big: !s.big }), bigText: s.big ? 'On' : 'Off', askOk: s.askOk, flipAsk: set({ askOk: !s.askOk }), askText: s.askOk ? 'On' : 'Off',
       asked: !!s.ask && P !== 'clear', askHead: s.ask + ' is asking if you are OK', canAsk: s.askOk && P === 'idle' && !s.paused && !s.ended && !s.ask && s.answer[W] === 'yes' && ['home', 'done'].includes(s.a),
       askAlex: () => this.setState({ ask: W, asked: false, box: this.post(s.box, [W], { t: 'We have asked Alex. We will tell you when Alex answers, or if there is no answer in 30 minutes.' }) }),
-      dueSoon: P === 'reminder', moreLabel: s.sched === 'once' ? 'Add time' : 'More time', moreHead: s.sched === 'once' ? 'Add time to your timer' : 'Need more time?',
+      dueSoon: P === 'reminder' && !this.timed(), canTimer: idle && !s.timer && s.sched !== 'once', noTimer: idle && !s.timer, timing: !!s.timer && (P === 'idle' || P === 'reminder') && !s.paused, timerHead: s.timer ? 'Timer ends at ' + this.clockText(s.timer.at) : '', timerText: s.timer ? s.timer.text : '',
+      timers: [[30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours']].map(([v, t]) => [v, t, 'Ends ' + this.low(this.when(s.clock + v))]).map(pick(s.timerFor, 'timerFor')), timerPlan: s.timerPlan, setTimerPlan: text('timerPlan'),
+      startTimer: () => this.setState({ a: 'home', timer: { at: s.clock + s.timerFor, text: s.timerPlan.trim() }, timerPlan: '', log: this.addLog('Timer started', s.clock) }), endTimer: () => this.confirmThen('timer'), addTimer: () => this.setState({ phase: 'idle', timer: { ...s.timer, at: s.timer.at + 30 } }), finishLabel: s.edit ? 'Done' : 'Finish setup', moreLabel: s.sched === 'once' ? 'Add time' : 'More time', moreHead: s.sched === 'once' ? 'Add time to your timer' : 'Need more time?',
       mores: [[30, '30 minutes'], [60, '1 hour'], [120, '2 hours']].map(([v, t]) => [v, t + ' later', this.when(this.dueBase() + v)]).map(pick(s.move, 'move')), moveIt: () => this.confirmThen('move'),
       isDaily: s.sched === 'daily', someDays: s.days.length < 7, days: this.dayNames.map((n, i) => { const on = s.days.includes(i); return { t: n[0], l: n, on, line: on ? '#1B5FA8' : '#6F8296', bg: on ? '#1B5FA8' : '#FFFFFF', fg: on ? '#FFFFFF' : '#14263B', pick: () => { const d = on ? s.days.filter(x => x !== i) : [...s.days, i]; if (d.length) this.setState({ days: d, covered: 0, moved: null }); } }; }),
       canNote: P === 'idle' && !s.ended, newNote: set({ a: 'note', noteErr: '', draft: { kind: 'text', text: '', secs: 0, rec: false } }),
@@ -245,12 +251,12 @@ export default class Component extends Base {
       time: s.time, setTime: e => { if (e.target.value) this.setState({ time: e.target.value, moved: null, covered: 0, ended: false }); }, every: s.every, setEvery: e => this.setState({ every: e.target.value, moved: null, covered: 0 }), isHours: s.sched === 'hours',
       timeLabel: { daily: 'Check in at', hours: 'Starting at', once: 'Home by' }[s.sched], dueText: this.low(this.when(this.due())),
       addr: s.addr, med: s.med, acc: s.acc, setAddr: text('addr'), setMed: text('med'), setAcc: text('acc'),
-      sets: [['sched', 'Schedule', s.sched === 'hours' ? 'Every ' + s.every + ' hours' : (s.sched === 'daily' ? this.daysText() + ' at ' : 'One-off, by ') + this.clockText(s.sched === 'daily' ? this.dueBase() : this.due())], ['verify', 'Check-in method', { tap: 'One tap', pin: 'PIN', face: 'Face ID' }[s.method]], ['people', 'Trusted contacts', names], ['details', 'Emergency details', s.addr || 'No address given'], ['perms', 'Alarm, notifications and location', s.perm.alarm ? 'Alarm is on' : 'Alarm is off']].map(([k, t, d]) => ({ t, d, pick: set({ a: k, edit: k !== 'people' }) })),
+      sets: [['sched', 'Schedule', s.sched === 'hours' ? 'Every ' + s.every + ' hours' : (s.sched === 'daily' ? this.daysText() + ' at ' : 'One-off, by ') + this.clockText(s.sched === 'daily' ? this.dueBase() : this.due())], ['verify', 'Check-in method', { tap: 'One tap', pin: 'PIN', face: 'Face ID' }[s.method]], ['people', 'Trusted contacts', names], ['details', 'Emergency details', s.addr || 'No address given'], ['perms', 'Alarm, notifications and location', s.perm.alarm ? 'Alarm is on' : 'Alarm is off'], ['test', 'Run a test alert', 'Check that your contacts get the message']].map(([k, t, d]) => ({ t, d, pick: set({ a: k, edit: k !== 'people', ...(k === 'test' ? { tested: false } : {}) }) })),
       manage: s.order.map((n, i) => ({ a: (i + 1) + '. ' + people[n], b: status(n), up: i > 0 && s.answer[n] === 'yes', can: s.answer[n] === 'yes' && list.length > 1, out: s.answer[n] === 'no' || s.answer[n] === 'gone' || !s.answer[n],
         first: set({ order: [n, ...s.order.filter(x => x !== n)] }), drop: () => this.setState({ answer: { ...s.answer, [n]: 'gone' }, vault: s.vault.map(v => ({ ...v, to: v.to.filter(x => x !== n) })), box: this.post(s.box, [n], { t: 'You are no longer a trusted contact for Alex.' }) }),
         again: () => this.setState({ answer: { ...s.answer, [n]: '' }, who: n, c: 'inbox', box: this.post(s.box, [n], { t: 'Alex Taylor would like you to be a trusted contact for safety check\u2011ins.', link: 'View the invitation', go: 'invite' }) }) })),
       manageNote: list.length > 1 ? 'The real app would also let you add new people.' : names + ' is your only active contact, so cannot be removed.',
-      cover: list.length > 1 ? 'If you miss it, we alert ' + list[0] + ' first, then ' + list[1] + '.' : 'If you miss it, we alert ' + names + '.', early: P === 'idle', earlyNote: s.sched === 'once' ? 'Tap when you are home to end the timer.' : 'You can tap any time. Your next check-in stays the same.',
+      cover: list.length > 1 ? 'If you miss it, we alert ' + list[0] + ' first, then ' + list[1] + '.' : 'If you miss it, we alert ' + names + '.', early: P === 'idle', earlyNote: s.timer ? 'This checks you in and leaves the timer running.' : s.sched === 'once' ? 'Tap when you are home to end the timer.' : 'You can tap any time. Your next check-in stays the same.',
       pauses: [[4, '4 hours'], [24, '24 hours'], [72, '3 days']].map(([v, t]) => [v, t, 'Resumes ' + this.low(this.when(s.clock + v * 60))]).map(pick(s.pauseFor, 'pauseFor')),
       tell: s.tell, tellText: s.tell ? 'On' : 'Off', flipTell: set({ tell: !s.tell }), newTimer: set({ moved: null, ended: false, covered: 0, a: 'sched', edit: true }),
       lateBy: s.method === 'face' ? 'Face ID or your PIN' : 'your PIN', pinWrong: s.pinBad ? "That PIN doesn't match. Try again." : '',
@@ -277,7 +283,7 @@ export default class Component extends Base {
       hasShared: shared.length > 0, shared: shared.map(card), openNote: s.openNote, letterName: s.letter ? s.letter.name : '', letterBody: s.letter ? s.letter.body : '', letterBack: set({ c: s.letter ? s.letter.back : 'inbox' }),
       alertHead: s.sos ? 'Alex needs help' : 'Alex missed a check\u2011in',
       askSafe: set({ c: 'confirm' }), canUndo: !!s.undo && s.by === W, undo: () => this.undoClear(), callAlex: set({ rang: true }), rang: s.rang,
-      script: (s.sos ? 'Alex used a safety app to ask for help ' + this.ago(s.clock - s.dueAt) + '.' : 'Alex missed a safety check-in ' + this.span(Math.max(0, s.clock - s.dueAt)) + " ago and isn't answering.") + " The last check-in was " + this.low(this.when(s.last)) + '.' + (s.addr ? " Alex's address is " + s.addr + '.' : '') + (s.med ? ' Medical notes: ' + s.med + '.' : ''),
+      script: (s.sos ? 'Alex used a safety app to ask for help ' + this.ago(s.clock - s.dueAt) + '.' : 'Alex missed a safety check-in ' + this.span(Math.max(0, s.clock - s.dueAt)) + " ago and isn't answering.") + " The last check-in was " + this.low(this.when(s.last)) + '.' + (s.addr ? " Alex's address is " + s.addr + '.' : '') + (s.med ? ' Medical notes: ' + s.med + '.' : '') + (this.timed() && s.timer.text ? ' Alex\'s plan was: ' + s.timer.text + '.' : s.sched === 'once' && s.trip ? ' Alex\'s plan was: ' + s.trip + '.' : ''),
       scheds: [['daily', 'Once a day', 'Choose the time and the days'], ['hours', 'Every few hours', 'Day and night'], ['once', 'One-off timer', 'For a trip, a date or working alone']].map(pick(s.sched, 'sched')).map((o, i) => ({ ...o, pick: () => { const k = ['daily', 'hours', 'once'][i]; if (k !== s.sched) this.setState({ sched: k, moved: null, covered: 0, ended: false, time: k === 'once' ? '23:00' : '09:00' }); } })),
       graces: [[15, '15 min'], [30, '30 min'], [60, '1 hour']].map(pick(s.grace, 'grace')),
       methods: [['tap', 'One tap', 'Fastest'], ['pin', 'PIN', 'Stops someone else checking in for you'], ['face', 'Face ID', 'Your face data stays on your phone']].map(pick(s.method, 'method')),
@@ -287,7 +293,7 @@ export default class Component extends Base {
       noAccept: !list.length, hasAccept: list.length > 0, accept: answer('yes'), decline: answer('no'),
       testMsg: (s.perm.alarm ? 'Your alarm rang' : 'Your phone alarm is off, so it did not ring') + ', and your contacts got their messages.',
       tested: s.tested, notTested: !s.tested, runTest: () => this.setState({ tested: true, c: 'inbox', box: this.post(s.box, list, { t: 'TEST ONLY. Alex is safe. This is how an alert will reach you.' }) }),
-      finish: () => this.setState({ a: 'home', phase: 'idle', last: s.clock, log: [{ a: 'Protection started', b: s.clock }] }),
+      finish: () => s.edit ? this.setState({ a: 'settings', edit: false }) : this.setState({ a: 'home', phase: 'idle', last: s.clock, log: [{ a: 'Protection started', b: s.clock }] }),
       warnAlarm: !s.perm.alarm, alarmOn: flip('alarm'),
       canCheck: !s.paused && !s.ended && P !== 'clear', canPause: P === 'idle' && !s.paused && !s.ended, isPaused: s.paused, isDoneTimer: s.ended && P === 'idle',
       pause: () => this.confirmThen('pause'), resume: () => this.resume(false),
@@ -303,7 +309,7 @@ export default class Component extends Base {
       canReply: active && told && !mine, mine, nudged: P === 'nudge' && mine, handle: () => this.handle(W), safe: () => this.clear(W), cant: () => this.alertNext(),
       still: set({ phase: 'handling', c: 'alert' }), inbox: set({ c: 'inbox' }), openAlert, openScript: set({ c: 'script', called: false }), called: s.called, notCalled: !s.called, fakeCall: set({ called: true }),
       alertTag: mine ? 'You are handling this' : P === 'handling' || P === 'nudge' ? s.turn + ' is handling this' : 'Needs a response', alertMsg: mine ? 'Other contacts can see that you have taken this on.' : s.sos ? 'Alex pressed Get help now.' : 'We tried Alex several times and got no answer.',
-facts: [{ a: s.sos ? 'Asked for help' : 'Missed', b: (s.sos && s.clock === s.dueAt ? 'Just now' : this.ago(s.clock - s.dueAt)) + ', at ' + this.clockText(s.dueAt) }, { a: 'Last check-in', b: this.when(s.last) }, { a: 'Last location', b: s.perm.place ? 'Newtown, at last check-in' : 'Not shared' }, { a: 'Address', b: s.addr || 'Not given' }, { a: 'Medical notes', b: s.med || 'Not given' }, { a: 'Getting in', b: s.acc || 'Not given' }, { a: 'Needs care', b: s.care || 'Not given' }].concat(s.sched === 'once' && s.trip ? [{ a: 'Trip', b: s.trip }] : [])
+facts: [{ a: s.sos ? 'Asked for help' : 'Missed', b: (s.sos && s.clock === s.dueAt ? 'Just now' : this.ago(s.clock - s.dueAt)) + ', at ' + this.clockText(s.dueAt) }, { a: 'Last check-in', b: this.when(s.last) }, { a: 'Last location', b: s.perm.place ? 'Newtown, at last check-in' : 'Not shared' }, { a: 'Phone', b: s.sos ? 'Online, battery 54%' : 'Last online ' + this.clockText(s.dueAt - 20) + ', battery 4%' }, { a: 'Address', b: s.addr || 'Not given' }, { a: 'Medical notes', b: s.med || 'Not given' }, { a: 'Getting in', b: s.acc || 'Not given' }, { a: 'Needs care', b: s.care || 'Not given' }].concat(s.sched === 'once' && s.trip ? [{ a: 'Trip', b: s.trip }] : this.timed() && s.timer.text ? [{ a: 'Trip', b: s.timer.text }] : [])
     };
   }
 }
