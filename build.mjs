@@ -1,4 +1,4 @@
-// Turns src/template.html and src/logic.js into the static site in docs/.
+// Turns src/template.html and src/logic.js into the static site at the top of the repository.
 import { parseDocument } from 'htmlparser2';
 import { build } from 'esbuild';
 import fs from 'node:fs';
@@ -46,13 +46,12 @@ import Logic from './src/logic.js';
 class App extends Logic { render() { const v = this.renderVals(); return h(F, null, ${body}); } }
 createRoot(document.getElementById('app')).render(h(App));`;
 
-fs.rmSync('docs', { recursive: true, force: true });
-fs.mkdirSync('docs/fonts', { recursive: true });
-await build({ stdin: { contents: entry, resolveDir: '.' }, bundle: true, minify: true, format: 'iife', target: 'es2020', define: { 'process.env.NODE_ENV': '"production"' }, outfile: 'docs/app.js' });
+fs.mkdirSync('fonts', { recursive: true });
+await build({ stdin: { contents: entry, resolveDir: '.' }, bundle: true, minify: true, format: 'iife', target: 'es2020', define: { 'process.env.NODE_ENV': '"production"' }, outfile: 'app.js' });
 const font = 'node_modules/@fontsource-variable/figtree/';
-fs.copyFileSync(font + 'files/figtree-latin-wght-normal.woff2', 'docs/fonts/figtree.woff2');
-fs.copyFileSync(font + 'LICENSE', 'docs/fonts/LICENSE.txt');
-fs.writeFileSync('docs/style.css', `@font-face{font-family:Figtree;src:url(fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}\n` + fs.readFileSync('src/base.css', 'utf8'));
-fs.copyFileSync('src/index.html', 'docs/index.html');
-fs.writeFileSync('docs/.nojekyll', '');
-console.log('Built docs/');
+fs.copyFileSync(font + 'files/figtree-latin-wght-normal.woff2', 'fonts/figtree.woff2');
+fs.copyFileSync(font + 'LICENSE', 'fonts/LICENSE.txt');
+fs.writeFileSync('style.css', `@font-face{font-family:Figtree;src:url(fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}\n` + fs.readFileSync('src/base.css', 'utf8'));
+fs.copyFileSync('src/index.html', 'index.html');
+fs.writeFileSync('.nojekyll', '');
+console.log('Built the site');
