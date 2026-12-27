@@ -10,10 +10,15 @@ A clickable prototype of a safety check-in app. It is a demonstration only: it s
 
 The site is hidden from search engines with a `noindex` tag, but anyone with the link can open it.
 
+## Put it on your phone
+
+Open the site on your phone. On iPhone, use Safari's **Share** button, then **Add to Home Screen**. On Android, use Chrome's menu, then **Add to Home screen**. It then opens full screen and works without internet.
+
 ## Change it
 
 - `src/template.html`: the screens
 - `src/logic.js`: how they behave
+- `manifest.webmanifest`, `sw.js` and `icons/`: the home screen version
 - `index.html`, `app.js`, `style.css` and `fonts/`: the built site. Don't edit these by hand.
 
 Run `npm install`, then `npm run build`.
