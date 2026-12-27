@@ -9,8 +9,9 @@ export const TIMING = {
 // What each message says. Change wording here.
 export const WORDS = {
   reminder: p => ['Check-in due soon', `Check in by ${p.dueText}.`],
-  alarm: p => ['Are you OK?', `You missed your ${p.dueText} check-in. Check in now, or we will alert ${p.first} at ${p.alertText}.`],
-  last: p => ['Last warning', `We will alert ${p.first} at ${p.alertText}. Check in now if you are OK.`],
+  alarm: p => ['Are you OK?', `You missed your ${p.dueText} check-in. ${p.first ? `Check in now, or we will alert ${p.first} at ${p.alertText}.` : 'You have no contacts for us to alert.'}`],
+  last: p => ['Last warning', p.first ? `We will alert ${p.first} at ${p.alertText}. Check in now if you are OK.` : 'Check in now if you are OK. You have no contacts for us to alert.'],
+  nobody: () => ['Still waiting for you', 'You have no contacts, so nobody has been told. Check in, or call someone.'],
   alert: p => [`${p.name} missed a check-in`, `Due ${p.dueText}, no answer. Open to see what to do.`],
   sos: p => [`${p.name} needs help`, `${p.name} asked for help at ${p.dueText}. Open to see what to do.`],
   again: p => [`Still no answer from ${p.name}`, 'Nobody has taken this on yet. Open to respond.'],
@@ -21,10 +22,16 @@ export const WORDS = {
   reopened: p => ['Alert active again', `The all clear for ${p.name} was a mistake. Open to respond.`],
   news: p => [`${p.who}: ${p.news}`, `An update about ${p.name}.`],
   paused: p => [`${p.name} paused check-ins`, `There will be no alerts until ${p.untilText}.`],
+  // Messages between a person and someone who accepted their invitation.
+  accepted: p => [`${p.who} is now your contact`, 'We will alert them if you miss a check-in and don\'t answer.'],
+  left: p => [`${p.who} is no longer your contact`, 'Open the app to check who we would alert.'],
+  removed: p => [`You are no longer ${p.name}'s contact`, 'You won\'t get any more alerts about them.'],
+  ask: p => [`${p.who} asks if you are OK`, 'Open the app and tap I\'m OK. This isn\'t an alert.'],
+  askOk: p => [`${p.name} is OK`, 'They answered your request.'],
   // Used instead of the words above when a timer runs out.
   timer: {
     reminder: p => ['Your timer ends soon', `End it by ${p.dueText}, or add more time.`],
-    alarm: p => ['Are you OK?', `Your timer ended at ${p.dueText}. Tell us you are OK, or we will alert ${p.first} at ${p.alertText}.`],
+    alarm: p => ['Are you OK?', `Your timer ended at ${p.dueText}. ${p.first ? `Tell us you are OK, or we will alert ${p.first} at ${p.alertText}.` : 'You have no contacts for us to alert.'}`],
     alert: p => [`${p.name} didn't end a timer`, `It ended ${p.dueText}, no answer. Open to see what to do.`]
   },
   // Used when the user is told what a contact did.
@@ -80,13 +87,16 @@ const timing = s => ({ ...TIMING[s.quick ? 'quick' : 'normal'], ...(s.quick ? {}
 
 function talk(s, kind, extra = {}) {
   const list = extra.toUser && WORDS.user[kind] ? WORDS.user : s.timer && WORDS.timer[kind] ? WORDS.timer : WORDS;
-  const [title, body] = list[kind]({ name: s.name, first: s.contacts[0].name, dueText: clockText(s.due, s.tz), alertText: clockText(s.alertAt || s.due, s.tz), ...extra });
+  const [title, body] = list[kind]({ name: s.name, first: s.contacts[0]?.name || '', dueText: clockText(s.due, s.tz), alertText: clockText(s.alertAt || s.due, s.tz), ...extra });
   return { title, body };
 }
 // Each message has its own number, kept in the saved state. A step that runs twice gives the same number, so it is stored and sent once.
 const number = s => s.seq = (s.seq || 0) + 1;
-const toUser = (s, kind, extra) => ({ id: number(s), to: 'user', run: s.run, kind, ...talk(s, kind, { ...extra, toUser: true }) });
-const toContact = (s, i, kind, extra, by = 'app') => ({ id: number(s), to: 'contact', contact: i, run: s.run, kind, by, ...talk(s, kind, extra) });
+const toUser = (s, kind, extra) => ({ id: number(s), to: 'user', run: s.run, quick: !!s.quick, kind, ...talk(s, kind, { ...extra, toUser: true }) });
+const toContact = (s, i, kind, extra, by = 'app') => ({ id: number(s), to: 'contact', contact: i, who: s.contacts[i].name, person: s.contacts[i].user || 0, run: s.run, quick: !!s.quick, kind, by, ...talk(s, kind, extra) });
+
+// A message to one person that isn't part of an alert. person 0 is the user themselves.
+export const letter = (s, kind, person, who, extra) => ({ id: number(s), to: person ? 'person' : 'user', person, who, run: 0, kind, ...talk(s, kind, { who, ...extra }) });
 
 // Contacts with the app get a free notification. Those without it, or who haven't opened one yet, get a text.
 const reach = (s, i) => s.contacts[i].app && (!s.told.includes(i) || s.opened.includes(i)) ? 'app' : 'text';
@@ -119,7 +129,7 @@ function alertNext(s, now, out) {
   Object.assign(s, { phase: 'alert', turn: i, handler: -1, next: now + (now - s.alertedAt >= t.repeatFor * MIN ? t.slowRepeat : t.nextContactAfter) * MIN });
   const by = ask(s, i, again ? 'again' : s.sos ? 'sos' : 'alert', now, out);
   if (!again) s.told.push(i);
-  out.events.push(`${s.contacts[i].name} alerted${again ? ' again' : ''} by ${by === 'app' ? 'notification' : 'text'}`);
+  out.events.push(`${s.contacts[i].name} alerted${again ? ' again' : ''} by ${by === 'app' || s.contacts[i].user ? 'notification' : 'text'}`);
 }
 
 // Runs every step that is due. Late steps keep a warning gap, so a server delay never skips straight to alerting contacts.
@@ -128,7 +138,7 @@ export function advance(state, now, busy = false) {
   const s = structuredClone(state), out = { messages: [], events: [] };
   for (const t of s.texts.filter(t => t.at <= now)) {
     out.messages.push(toContact(s, t.i, t.kind, {}, 'text'));
-    out.events.push(`${s.contacts[t.i].name} sent a text, because the notification was not opened`);
+    out.events.push(`${s.contacts[t.i].name} sent ${s.contacts[t.i].user ? 'a second notification, because the first' : 'a text, because the notification'} was not opened`);
   }
   s.texts = s.texts.filter(t => t.at > now);
   for (let i = 0; i < 6 && s.next && s.next <= now; i++) {
@@ -147,7 +157,8 @@ export function advance(state, now, busy = false) {
       s.phase = 'last'; s.next = s.alertAt = Math.max(s.alertAt, now + (now > s.next + 2 * MIN ? t.minimumWarning : 0) * MIN);
       out.messages.push(toUser(s, 'last')); out.events.push('Last warning sent');
     } else if (s.phase === 'last') {
-      if (busy) { schedule(s, now); out.events.push('Your contacts were already alerted, so we did not start a second alert'); }
+      if (!s.contacts.length) { s.next = now + 60 * MIN; out.messages.push(toUser(s, 'nobody')); out.events.push('Nobody to alert. Reminded you again'); }
+      else if (busy) { schedule(s, now); out.events.push('Your contacts were already alerted, so we did not start a second alert'); }
       else alertNext(s, now, out);
     }
     else if (s.phase === 'alert') alertNext(s, now, out);
@@ -186,6 +197,7 @@ export const actions = {
     return { events: ['Quick test started'], cancel };
   },
   sos(s, now) {
+    if (!s.contacts.length) return { error: 'You have no contacts to alert. In danger, call 000.' };
     if (isLive(s)) return { error: 'Your contacts have already been alerted.' };
     const out = { messages: [], events: ['You asked for help'], cancel: { run: s.run } };
     schedule(s, now); Object.assign(s, { sos: true, due: now });

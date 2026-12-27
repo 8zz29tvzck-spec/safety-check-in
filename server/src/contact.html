@@ -1,14 +1,14 @@
 <!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1F3F63"><link rel="stylesheet" href="/style.css"><title>Check-in alert, private test</title><script type="module" src="/contact.js"></script></head>
-<body><header><p>Private test <span>What a contact sees</span></p></header>
+<body><header><p>Private test <span id="kind">Not for real emergencies yet</span></p></header>
 <main><p id="said" role="status" class="flash"></p><p id="problem" role="alert" class="flash error"></p><div id="screen"><p id="loading">Loading</p>
-<div id="page" hidden><p id="tag" class="tag orange">Needs a response</p><h1 id="title" tabindex="-1"></h1><p id="detail"></p>
+<div id="page" hidden><p id="tag" class="tag orange">Needs a response</p><h1 id="title" tabindex="-1"></h1><p id="testNote" class="box blue" hidden></p><p id="detail"></p>
 <div id="live" hidden>
 <div class="box blue"><h2>What to do now</h2><p><b>First:</b> call <span class="who"></span>. A missed check-in may be a mistake.</p><p><b>Next:</b> ask someone nearby to look, or go yourself if it is safe.</p><p><b>In danger, or you strongly suspect it:</b> call 000 and ask for police. This app does not call for you.</p></div>
 <div id="noteBox" class="box blue"><h2 id="noteHead"></h2><p id="note"></p></div>
 <dl id="facts" class="rows"></dl>
 <button id="handle" class="main"></button><button id="safe"></button><button id="cant">I can't help right now</button>
 <div id="mine"><h2>Tell <span class="who"></span> and the others</h2><div id="updates" class="chips"></div>
-<details><summary>What to tell 000</summary><p class="quiet">Ask for police, then read this out.</p><div class="box peach"><p id="script"></p></div><p class="quiet">Test only. There is no call button, so nobody rings 000 by mistake.</p></details></div></div>
+<details><summary>What to tell 000</summary><p class="quiet">Ask for police, then read this out.</p><div class="box peach"><p id="script"></p></div><p class="quiet">There is no call button in this test, so nobody rings 000 by mistake.</p></details></div></div>
 <button id="undo" hidden>Undo, they may not be safe</button>
 <p><a href="/">Back to the check-in screen</a></p></div></div>
 <dialog id="safeBox" aria-labelledby="safeTitle"><h2 id="safeTitle"></h2><p>This ends the alert for everyone. A text could have been sent by someone else, so hear or see them if you can.</p><button id="safeYes" class="main">Yes, they are safe</button><button id="safeNo">Not yet, keep the alert on</button></dialog>

@@ -1,5 +1,5 @@
 import { TIMING, UPDATES, actions as rules, clockText, isLive, nextDue, open, unopened } from './rules.js';
-import { actions, advanceAll, anyLive, nextStep, onRun, running, trackOf } from './tracks.js';
+import { MOST_CONTACTS, actions, advanceAll, anyLive, between, blank, nextStep, onRun, running, trackOf } from './tracks.js';
 import { allowedEndpoint, b64, encrypt, publicKey, signToken } from './push.js';
 import app from './app.html';
 import contact from './contact.html';
@@ -8,9 +8,10 @@ import appJs from './app.client.js';
 import contactJs from './contact.client.js';
 import sw from './sw.client.js';
 
+const MOST_PEOPLE = 10, INVITE_DAYS = 7;
 const MIN = 60000, KEEP_TRYING = 120 * MIN, SITE = 'https://8zz29tvzck-spec.github.io';
 const MANIFEST = JSON.stringify({ name: 'Check-in private test', short_name: 'Check-in test', id: '/', start_url: '/', scope: '/', display: 'standalone', background_color: '#1F3F63', theme_color: '#1F3F63', icons: [192, 512].map(n => ({ src: `${SITE}/safety-check-in/icons/${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) });
-const FILES = { '/': [app, 'text/html'], '/c': [contact, 'text/html'], '/style.css': [css, 'text/css'], '/app.js': [appJs, 'text/javascript'], '/contact.js': [contactJs, 'text/javascript'], '/sw.js': [sw, 'text/javascript'], '/manifest.webmanifest': [MANIFEST, 'application/manifest+json'] };
+const FILES = { '/': [app, 'text/html'], '/join': [app, 'text/html'], '/c': [contact, 'text/html'], '/style.css': [css, 'text/css'], '/app.js': [appJs, 'text/javascript'], '/contact.js': [contactJs, 'text/javascript'], '/sw.js': [sw, 'text/javascript'], '/manifest.webmanifest': [MANIFEST, 'application/manifest+json'] };
 const HEADERS = {
   'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex',
   'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self'; font-src ${SITE}; img-src 'self' ${SITE}; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
@@ -26,60 +27,81 @@ function same(a, b) { let d = a.length ^ b.length; for (let i = 0; i < a.length;
 const getMeta = (env, k) => env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(k).first('v');
 const setMeta = (env, k, v) => env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, ?2) ON CONFLICT (k) DO UPDATE SET v = ?2').bind(k, String(v)).run();
 
-// Five wrong tries lock that secret for five minutes.
-async function checkSecret(env, name, given, now) {
-  const [stored, fails] = await Promise.all([getMeta(env, name), getMeta(env, `${name}_fails`)]), f = JSON.parse(fails || '{"n":0,"until":0}');
+// Too many wrong tries lock that secret for five minutes.
+async function tryLock(env, name, now, most, test, wrong) {
+  const f = JSON.parse(await getMeta(env, `${name}_fails`) || '{"n":0,"until":0}');
   if (f.until > now) throw new Problem(`Too many wrong tries. Try again in ${Math.ceil((f.until - now) / MIN)} minutes.`, 429);
-  if (stored && same(stored, await seal(env, `${name}:${given}`))) { if (f.n) await setMeta(env, `${name}_fails`, '{"n":0,"until":0}'); return; }
+  const found = await test();
+  if (found) { if (f.n && most < 20) await setMeta(env, `${name}_fails`, '{"n":0,"until":0}'); return found; }
   const n = f.n + 1;
-  await setMeta(env, `${name}_fails`, JSON.stringify(n >= 5 ? { n: 0, until: now + 5 * MIN } : { n, until: 0 }));
-  throw new Problem(name === 'pin' ? 'That PIN is not right.' : 'That setup code is not right.', 403);
+  await setMeta(env, `${name}_fails`, JSON.stringify(n >= most ? { n: 0, until: now + 5 * MIN } : { n, until: 0 }));
+  throw new Problem(wrong, 403);
 }
+// The first account's PIN was saved before there were others, so it has no number in it.
+const pinSeal = (env, id, pin) => seal(env, id === 1 ? `pin:${pin}` : `pin:${id}:${pin}`);
+const checkPin = (env, id, pin, now) => tryLock(env, `pin${id}`, now, 5, async () => same(await env.DB.prepare('SELECT pin FROM people WHERE id = ?').bind(id).first('pin') || '', await pinSeal(env, id, String(pin || ''))), 'That PIN is not right.');
+const goodPin = pin => { if (!/^\d{4,6}$/.test(pin || '')) throw new Problem('Choose a PIN of 4 to 6 digits.'); };
+
+// Sign-in and invitation codes are saved only as keyed hashes.
+const LETTERS = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+const newCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map(x => LETTERS[x % LETTERS.length]).join('');
+const showCode = c => `${c.slice(0, 5)}-${c.slice(5)}`;
+const codeSeal = (env, code) => seal(env, `code:${String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '')}`);
+const findCode = (env, code, now) => tryLock(env, 'code', now, 20, async () => {
+  const hash = await codeSeal(env, code);
+  const [person, invite, first, any] = await Promise.all([
+    env.DB.prepare('SELECT id, name FROM people WHERE code = ?').bind(hash).first(),
+    env.DB.prepare("SELECT i.id, i.owner, i.name, i.status, p.name AS sender FROM invites i JOIN people p ON p.id = i.owner WHERE i.code = ? AND i.status IN ('sent', 'agreed') AND i.created > ?").bind(hash, now - INVITE_DAYS * 1440 * MIN).first(),
+    getMeta(env, 'code'), env.DB.prepare('SELECT 1 AS yes FROM people LIMIT 1').first()
+  ]);
+  return person ? { kind: 'person', ...person } : invite ? { kind: 'invite', ...invite } : !any && first && same(first, hash) ? { kind: 'first', hash } : null;
+}, 'That code is not right, or it has run out.');
 
 // Emergency details, notes and trip plans are encrypted before they are saved.
 const LIMITS = { addr: 160, med: 300, access: 200, care: 300 };
 const vault = async env => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`details:${env.APP_SECRET}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
-async function readDetails(env) {
-  const saved = JSON.parse(await getMeta(env, 'details') || 'null');
+async function readDetails(env, id) {
+  const saved = JSON.parse(await env.DB.prepare('SELECT details FROM people WHERE id = ?').bind(id).first('details') || 'null');
   if (!saved) return {};
   const raw = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw(saved.iv) }, await vault(env), raw(saved.data))));
 }
-async function changeDetails(env, step) {
-  const d = await readDetails(env), iv = crypto.getRandomValues(new Uint8Array(12));
+async function changeDetails(env, id, step) {
+  const d = await readDetails(env, id), iv = crypto.getRandomValues(new Uint8Array(12));
   step(d);
-  await setMeta(env, 'details', JSON.stringify({ iv: b64(iv), data: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await vault(env), new TextEncoder().encode(JSON.stringify(d)))) }));
+  const data = b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await vault(env), new TextEncoder().encode(JSON.stringify(d))));
+  await env.DB.prepare('UPDATE people SET details = ? WHERE id = ?').bind(JSON.stringify({ iv: b64(iv), data }), id).run();
 }
 
-async function load(env) {
-  const row = await env.DB.prepare('SELECT data, version FROM state WHERE id = 1').first();
-  return row && { state: JSON.parse(row.data), version: row.version };
+async function load(env, id) {
+  const row = await env.DB.prepare('SELECT state, version FROM people WHERE id = ?').bind(id).first();
+  return row && { id, state: JSON.parse(row.state), version: row.version };
 }
 
-async function linkFor(env, m) {
-  if (m.to === 'user') return '/';
-  const id = `${m.contact}.${m.run}`;
+async function linkFor(env, owner, contact, run) {
+  const id = `${owner}.${contact}.${run}`;
   return `/c#${id}.${await seal(env, `contact:${id}`)}`;
 }
 
 // Saves the new state and its messages together, and only if nobody else changed the state first.
 async function save(env, before, s, out, now) {
-  const writer = crypto.randomUUID(), guard = 'WHERE EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)', work = [];
-  work.push(env.DB.prepare('UPDATE state SET data = ?, version = version + 1, writer = ?, next_at = ? WHERE id = 1 AND version = ?').bind(JSON.stringify(s), writer, nextStep(s), before.version));
-  for (const c of [].concat(out.cancel || [])) work.push(env.DB.prepare(`UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' AND run = ? ${c.all ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)`).bind(c.run, writer));
+  const { id } = before, writer = crypto.randomUUID(), guard = `EXISTS (SELECT 1 FROM people WHERE id = ${+id} AND writer = ?)`, work = [], due = nextStep(s);
+  work.push(env.DB.prepare('UPDATE people SET state = ?, version = version + 1, writer = ?, next_at = ? WHERE id = ? AND version = ?').bind(JSON.stringify(s), writer, due < Infinity ? due : null, id, before.version));
+  for (const c of [].concat(out.cancel || [])) work.push(env.DB.prepare(`UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' AND owner = ? AND run = ? ${c.all ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND ${guard}`).bind(id, c.run, writer));
   for (const m of out.messages || []) {
-    const title = m.to === 'contact' ? `TEST, ${m.by === 'app' ? 'app message' : 'text'} to ${s.contacts[m.contact].name}: ${m.title}` : m.title;
-    work.push(env.DB.prepare(`INSERT OR IGNORE INTO outbox (id, run, kind, title, body, link, created, next_try) SELECT ?, ?, ?, ?, ?, ?, ?, ? ${guard}`).bind(m.id, m.run, m.kind, title, m.body, await linkFor(env, m), now, now, writer));
+    // A pretend contact's message goes to the user, marked TEST. A real contact's goes to their own phone.
+    const pretend = m.to === 'contact' && !m.person, title = pretend ? `TEST, ${m.by === 'app' ? 'app message' : 'text'} to ${m.who}: ${m.title}` : m.person && m.quick ? `TEST: ${m.title}` : m.title;
+    work.push(env.DB.prepare(`INSERT OR IGNORE INTO outbox (id, owner, person, run, kind, title, body, link, created, next_try) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`).bind(id * 1e6 + m.id, id, m.person || id, m.run, m.kind, title, m.body, m.to === 'contact' ? await linkFor(env, id, m.contact, m.run) : '/', now, now, writer));
   }
-  for (const e of out.events || []) work.push(env.DB.prepare(`INSERT INTO events (at, text) SELECT ?, ? ${guard}`).bind(now, e, writer));
+  for (const e of out.events || []) work.push(env.DB.prepare(`INSERT INTO events (person, at, text) SELECT ?, ?, ? WHERE ${guard}`).bind(id, now, e, writer));
   const done = await env.DB.batch(work);
   return done[0].meta.changes === 1;
 }
 
-async function change(env, now, step) {
+async function change(env, id, now, step) {
   for (let i = 0; i < 5; i++) {
-    const before = await load(env);
-    if (!before) throw new Problem('The test is not set up yet.', 409);
+    const before = await load(env, id);
+    if (!before) throw new Problem('That account no longer exists.', 409);
     const s = structuredClone(before.state), out = step(s);
     if (!out) return null;
     if (out.error) throw new Problem(out.error, 409);
@@ -89,8 +111,9 @@ async function change(env, now, step) {
 }
 
 async function tick(env, now) {
-  const due = await env.DB.prepare('SELECT 1 AS yes FROM state WHERE id = 1 AND next_at <= ?').bind(now).first();
-  if (due) await change(env, now, s => nextStep(s) <= now ? advanceAll(s, now) : null);
+  const due = (await env.DB.prepare('SELECT id FROM people WHERE next_at <= ? ORDER BY next_at LIMIT 8').bind(now).all()).results;
+  // One person's problem must not stop anyone else's alerts.
+  for (const { id } of due) try { await change(env, id, now, s => nextStep(s) <= now ? advanceAll(s, now) : null); } catch (e) { console.error(id, e.stack || e); }
   await flush(env, now);
 }
 
@@ -118,10 +141,11 @@ async function sendOne(env, sub, message, now) {
 // Each message is claimed before it is sent. If the server stops part way, it becomes due again a minute later.
 async function flush(env, now) {
   await env.DB.prepare("UPDATE outbox SET status = 'failed' WHERE status = 'pending' AND created < ?").bind(now - KEEP_TRYING).run();
-  const due = (await env.DB.prepare("SELECT id FROM outbox WHERE status = 'pending' AND next_try <= ? ORDER BY id LIMIT 8").bind(now).all()).results;
+  const due = (await env.DB.prepare("SELECT id, person FROM outbox WHERE status = 'pending' AND next_try <= ? ORDER BY tries, created, id LIMIT 8").bind(now).all()).results;
   if (!due.length) return;
-  const subs = (await env.DB.prepare('SELECT endpoint, p256dh, auth FROM subs ORDER BY created DESC LIMIT 3').all()).results;
-  for (const { id } of due) {
+  const all = (await env.DB.prepare('SELECT person, endpoint, p256dh, auth FROM subs ORDER BY created DESC').all()).results;
+  for (const { id, person } of due) {
+    const subs = all.filter(x => x.person === person).slice(0, 2);
     const m = await env.DB.prepare("UPDATE outbox SET tries = tries + 1, next_try = ?1 + 60000 * MIN(tries + 1, 5) - 5000 WHERE id = ?2 AND status = 'pending' AND next_try <= ?1 RETURNING *").bind(now, id).first();
     if (!m) continue;
     let sent = 0, error = subs.length ? '' : 'No phone has notifications turned on';
@@ -134,107 +158,197 @@ async function flush(env, now) {
 const cookie = req => (req.headers.get('cookie') || '').match(/(?:^|; )__Host-d=([\w-]{43})/)?.[1];
 async function signedIn(env, req) {
   const t = cookie(req);
-  return !!t && !!await env.DB.prepare('SELECT 1 AS yes FROM devices WHERE token_hash = ?').bind(await seal(env, `device:${t}`)).first();
+  return t ? env.DB.prepare('SELECT person FROM devices WHERE token_hash = ?').bind(await seal(env, `device:${t}`)).first('person') : null;
 }
 
 const SHOWN = ['phase', 'due', 'base', 'alertAt', 'pausedUntil', 'quick', 'sos', 'next'];
 function showTrack(s, t) {
   const live = isLive(t);
   return {
-    ...Object.fromEntries(SHOWN.map(k => [k, t[k]])), live, moved: !!t.base && t.base !== t.due, first: s.contacts[0].name,
+    ...Object.fromEntries(SHOWN.map(k => [k, t[k]])), live, moved: !!t.base && t.base !== t.due, first: s.contacts[0]?.name || '',
     told: live ? t.told.map(i => ({ name: s.contacts[i].name, state: t.handler === i ? 'handling' : t.cant.includes(i) ? 'cant' : t.opened.includes(i) ? 'opened' : 'told' })) : [],
     handler: live && t.handler >= 0 ? s.contacts[t.handler].name : ''
   };
 }
-async function view(env, now) {
-  const [row, last, events, msgs, subs, details] = await Promise.all([
-    load(env), getMeta(env, 'last_run'),
-    env.DB.prepare('SELECT at, text FROM events ORDER BY id DESC LIMIT 60').all(),
-    env.DB.prepare("SELECT title, body, link, status, tries, error, created, sent_at FROM outbox WHERE status != 'cancelled' ORDER BY id DESC LIMIT 40").all(),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM subs').first('n'), readDetails(env)
+async function view(env, id, now) {
+  const [row, last, events, msgs, subs, details, people, invites] = await Promise.all([
+    load(env, id), getMeta(env, 'last_run'),
+    env.DB.prepare('SELECT at, text FROM events WHERE person = ? ORDER BY id DESC LIMIT 60').bind(id).all(),
+    env.DB.prepare("SELECT person, title, body, link, status, tries, error, created, sent_at FROM outbox WHERE (owner = ?1 OR person = ?1) AND status != 'cancelled' ORDER BY created DESC, id DESC LIMIT 40").bind(id).all(),
+    env.DB.prepare('SELECT DISTINCT person FROM subs').all(), readDetails(env, id),
+    env.DB.prepare('SELECT id, name, state FROM people WHERE id != ?').bind(id).all(),
+    env.DB.prepare("SELECT id, name, status, created FROM invites WHERE owner = ? AND status IN ('sent', 'agreed', 'declined') ORDER BY id").bind(id).all()
   ]);
-  const s = row.state, { plan, more, ...mine } = details, timing = TIMING.normal;
+  const s = row.state, { plan, more, ...mine } = details, timing = TIMING.normal, phones = new Set(subs.results.map(x => x.person)), nameOf = p => s.contacts.find(c => c.user === p)?.name || 'a contact';
+  const watching = [];
+  for (const p of people.results) {
+    const o = JSON.parse(p.state), i = o.contacts.findIndex(c => c.user === id);
+    if (i < 0) continue;
+    const t = [o, o.side].find(x => x && isLive(x) && x.told.includes(i));
+    watching.push({ id: p.id, name: p.name, alert: t ? await linkFor(env, p.id, i, t.run) : '', test: !!t?.quick, handling: !!t && t.phase === 'handling' && t.handler === i, paused: o.phase === 'paused' ? o.pausedUntil : 0, off: o.phase === 'off', asked: o.ask?.person === id && now - o.ask.at < 60 * MIN ? o.ask.at : 0, noAsks: !!o.noAsks });
+  }
   return {
-    now, lastRun: +last || 0, phones: subs, name: s.name, tz: s.tz, last: s.last || 0, contacts: s.contacts,
+    now, id, lastRun: +last || 0, phones: phones.has(id) ? 1 : 0, name: s.name, tz: s.tz, last: s.last || 0, watching, noAsks: !!s.noAsks, ask: s.ask || null, most: MOST_CONTACTS,
+    contacts: s.contacts.map(c => c.user ? { ...c, ready: phones.has(c.user) } : c),
+    invites: invites.results.map(i => ({ ...i, status: i.status !== 'declined' && i.created < now - INVITE_DAYS * 1440 * MIN ? 'expired' : i.status })),
     plan: { time: s.time, grace: s.grace, every: s.every || 0, days: s.days || null, quiet: s.quiet || null, method: s.method || 'tap' },
     timing: { remindBefore: timing.remindBefore, lastWarningBefore: timing.lastWarningBefore, textAfter: timing.textAfter, nextContactAfter: timing.nextContactAfter },
     main: { ...showTrack(s, s), nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil, s) : s.due },
     timer: running(s) ? { ...showTrack(s, s.side), plan: plan || '', more: more || '' } : null,
-    details: mine, events: events.results, messages: msgs.results
+    details: mine, events: events.results, messages: msgs.results.map(({ person, ...m }) => person === id ? m : { ...m, title: `To ${nameOf(person)}: ${m.title}`, link: '/' })
   };
 }
 
 const words = (v, max) => String(v || '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const clean = (v, fallback) => words(v, 30) || fallback;
 // These can reduce protection, so they always need the PIN.
-const ALWAYS_PIN = ['pause', 'settings', 'contacts', 'method'], METHOD_PIN = ['checkIn', 'endTimer', 'addTime', 'postpone'];
-const post = {
-  async setup(env, req, b, now) {
-    await checkSecret(env, 'code', String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), now);
-    if (!/^\d{4,6}$/.test(b.pin || '')) throw new Problem('Choose a PIN of 4 to 6 digits.');
-    if (await load(env)) await checkSecret(env, 'pin', b.pin, now);
-    else {
-      try { new Intl.DateTimeFormat('en-AU', { timeZone: b.tz }); if (!b.tz) throw 0; } catch { throw new Problem('Your time zone was not recognised.'); }
-      const s = { name: clean(b.name, 'You'), tz: b.tz, time: '09:00', grace: 30, contacts: [{ name: 'Kim', app: true }, { name: 'Jordan' }], phase: 'wait' };
-      const out = rules.settings(s, now, { time: b.time, grace: b.grace });
-      if (out.error) throw new Problem(out.error);
-      await setMeta(env, 'pin', await seal(env, `pin:${b.pin}`));
-      await env.DB.batch([
-        env.DB.prepare('INSERT INTO state (id, data, version, writer, next_at) VALUES (1, ?, 1, ?, ?)').bind(JSON.stringify(s), 'setup', s.next),
-        env.DB.prepare('INSERT INTO events (at, text) VALUES (?, ?)').bind(now, 'Private test set up')
-      ]);
-    }
-    const t = b64(crypto.getRandomValues(new Uint8Array(32)));
-    await env.DB.prepare('INSERT INTO devices (token_hash, created) VALUES (?, ?)').bind(await seal(env, `device:${t}`), now).run();
-    return json({ ok: true }, 200, { 'set-cookie': `__Host-d=${t}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict` });
+const ALWAYS_PIN = ['pause', 'settings', 'contacts', 'method', 'stop'], METHOD_PIN = ['checkIn', 'endTimer', 'addTime', 'postpone'];
+// What still works before a person has turned on their own check-ins.
+const WHEN_OFF = ['begin', 'contacts', 'method', 'asks'];
+
+async function addPerson(env, now, { name, tz, hash, pin }) {
+  try { new Intl.DateTimeFormat('en-AU', { timeZone: tz }); if (!tz) throw 0; } catch { throw new Problem('Your time zone was not recognised.'); }
+  const id = await env.DB.prepare("INSERT INTO people (name, code, pin, state, created) VALUES (?, ?, '', ?, ?) RETURNING id").bind(name, hash, JSON.stringify(blank(name, tz)), now).first('id');
+  await env.DB.prepare('UPDATE people SET pin = ? WHERE id = ?').bind(await pinSeal(env, id, pin), id).run();
+  return id;
+}
+async function removePerson(env, id) {
+  await env.DB.batch([['people', 'id'], ['devices', 'person'], ['subs', 'person'], ['events', 'person'], ['invites', 'owner'], ['outbox', 'owner'], ['outbox', 'person']].map(([t, c]) => env.DB.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).bind(id)));
+}
+async function signIn(env, id, now, extra = {}) {
+  const t = b64(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare('INSERT INTO devices (token_hash, person, created) VALUES (?, ?, ?)').bind(await seal(env, `device:${t}`), id, now).run();
+  return json({ ok: true, ...extra }, 200, { 'set-cookie': `__Host-d=${t}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict` });
+}
+
+// These work before signing in. Each one needs a code.
+const beforeSignIn = {
+  async lookup(env, b, now) {
+    const f = await findCode(env, b.code, now);
+    return json(f.kind === 'invite' ? { kind: 'invite', from: f.sender, name: f.name, agreed: f.status === 'agreed' } : { kind: f.kind });
   },
-  async subscribe(env, req, b, now) {
+  async answer(env, b, now) {
+    const f = await findCode(env, b.code, now);
+    if (f.kind !== 'invite') throw new Problem('That code is not an invitation.');
+    await env.DB.batch([
+      env.DB.prepare('UPDATE invites SET status = ? WHERE id = ?').bind(b.yes ? 'agreed' : 'declined', f.id),
+      env.DB.prepare('INSERT INTO events (person, at, text) SELECT ?, ?, ? WHERE ? != ?').bind(f.owner, now, b.yes ? `${f.name} agreed to be your contact, and still needs to set up the app` : `${f.name} declined your invitation`, f.status, b.yes ? 'agreed' : 'declined')
+    ]);
+    return json({ ok: true });
+  },
+  async setup(env, b, now) {
+    const f = await findCode(env, b.code, now);
+    goodPin(b.pin);
+    if (f.kind === 'person') { await checkPin(env, f.id, b.pin, now); return signIn(env, f.id, now); }
+    if (f.kind === 'first') {
+      const id = await addPerson(env, now, { name: clean(b.name, 'You'), tz: b.tz, hash: f.hash, pin: b.pin });
+      try { await change(env, id, now, s => { s.contacts = [{ name: 'Kim', app: true }, { name: 'Jordan' }]; return actions.begin(s, now, { time: b.time || '09:00', grace: b.grace || 30 }); }); } catch (e) { await removePerson(env, id); throw e; }
+      return signIn(env, id, now);
+    }
+    if (f.status !== 'agreed') throw new Problem('Accept the invitation first.');
+    if (await env.DB.prepare('SELECT COUNT(*) AS n FROM people').first('n') >= MOST_PEOPLE) throw new Problem('This test is full.', 409);
+    // The invitation code was shared, so the new person gets a private code of their own.
+    const code = newCode(), id = await addPerson(env, now, { name: clean(b.name, f.name), tz: b.tz, hash: await codeSeal(env, code), pin: b.pin });
+    try { await useInvite(env, f, id, now); } catch (e) { await removePerson(env, id); throw e; }
+    return signIn(env, id, now, { code: showCode(code) });
+  }
+};
+// An invitation works once, even if two people try it at the same moment.
+async function useInvite(env, f, person, now) {
+  const used = await env.DB.prepare("UPDATE invites SET status = 'joined' WHERE id = ? AND status IN ('sent', 'agreed')").bind(f.id).run();
+  if (!used.meta.changes) throw new Problem('That invitation has already been used.', 409);
+  try { await change(env, f.owner, now, s => between.join(s, now, { person, name: f.name })); }
+  catch (e) { await env.DB.prepare('UPDATE invites SET status = ? WHERE id = ?').bind(f.status, f.id).run(); throw e; }
+}
+
+const post = {
+  async subscribe(env, id, b, now) {
     const { endpoint, keys = {} } = b;
     if (!allowedEndpoint(endpoint, env.TEST_PUSH_ORIGIN) || endpoint.length > 1000 || !/^[\w-]{87}$/.test(keys.p256dh || '') || !/^[\w-]{22}$/.test(keys.auth || '')) throw new Problem('This browser\'s notifications are not supported.');
-    await env.DB.prepare('INSERT INTO subs (endpoint, p256dh, auth, created) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (endpoint) DO UPDATE SET p256dh = ?2, auth = ?3, created = ?4').bind(endpoint, keys.p256dh, keys.auth, now).run();
+    await env.DB.prepare('INSERT INTO subs (endpoint, person, p256dh, auth, created) VALUES (?1, ?5, ?2, ?3, ?4) ON CONFLICT (endpoint) DO UPDATE SET person = ?5, p256dh = ?2, auth = ?3, created = ?4').bind(endpoint, keys.p256dh, keys.auth, now, id).run();
   },
-  async act(env, req, b, now) {
+  async act(env, id, b, now) {
     const name = b.action;
-    if (!['quickTest', 'sos', 'resume', 'startTimer', ...ALWAYS_PIN, ...METHOD_PIN].includes(name)) throw new Problem('Unknown action.');
-    const asks = s => ALWAYS_PIN.includes(name) || (METHOD_PIN.includes(name) && (s.method === 'pin' || anyLive(s))), needsPin = asks((await load(env)).state);
+    if (!['quickTest', 'sos', 'resume', 'startTimer', 'begin', 'asks', ...ALWAYS_PIN, ...METHOD_PIN].includes(name)) throw new Problem('Unknown action.');
+    const first = (await load(env, id)).state, asks = s => ALWAYS_PIN.includes(name) || (METHOD_PIN.includes(name) && (s.method === 'pin' || anyLive(s))), needsPin = asks(first);
+    if (first.phase === 'off' && !WHEN_OFF.includes(name)) throw new Problem('Turn on your check-ins first.', 409);
     if (needsPin && !b.pin) return json({ needsPin: true });
-    if (needsPin) await checkSecret(env, 'pin', String(b.pin), now);
+    if (needsPin) await checkPin(env, id, b.pin, now);
     let before;
     const plan = name === 'startTimer' && words(b.plan, 200), more = name === 'startTimer' && words(b.more, 300);
-    if (name === 'startTimer' && !running((await load(env)).state)) await changeDetails(env, d => { d.plan = plan; d.more = more; });
-    await change(env, now, s => { before = s.run; return asks(s) && !needsPin ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' } : actions[name](s, now, b); });
-    const s = (await load(env)).state;
-    if (name === 'startTimer' && b.keep && plan) await changeDetails(env, d => { d.saved = [{ name: plan, more, minutes: +b.minutes }, ...(d.saved || []).filter(x => x.name !== plan)].slice(0, 5); });
+    if (name === 'startTimer' && !running(first)) await changeDetails(env, id, d => { d.plan = plan; d.more = more; });
+    await change(env, id, now, s => { before = s.run; return asks(s) && !needsPin ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' } : actions[name](s, now, b); });
+    const s = (await load(env, id)).state;
+    if (name === 'startTimer' && b.keep && plan) await changeDetails(env, id, d => { d.saved = [{ name: plan, more, minutes: +b.minutes }, ...(d.saved || []).filter(x => x.name !== plan)].slice(0, 5); });
     // A note lasts until the next check-in, and a trip plan until its timer is over.
-    const d = await readDetails(env);
-    if ((name === 'checkIn' && s.run !== before && d.note) || (!s.side && d.plan !== undefined)) await changeDetails(env, x => { if (name === 'checkIn' && s.run !== before) delete x.note; if (!s.side) { delete x.plan; delete x.more; } });
+    const d = await readDetails(env, id), checked = name === 'checkIn' && s.run !== before;
+    if ((checked && d.note) || (!s.side && d.plan !== undefined)) await changeDetails(env, id, x => { if (checked) delete x.note; if (!s.side) { delete x.plan; delete x.more; } });
   },
-  async details(env, req, b) { await changeDetails(env, d => { for (const k in LIMITS) d[k] = words(b[k], LIMITS[k]); }); },
-  async note(env, req, b, now) { const text = words(b.text, 300); await changeDetails(env, d => { if (text) d.note = { text, at: now }; else delete d.note; }); },
-  async forgetTimer(env, req, b) { await changeDetails(env, d => { d.saved = (d.saved || []).filter(x => x.name !== b.name); }); },
-  async pin(env, req, b, now) {
-    if (!/^\d{4,6}$/.test(b.next || '')) throw new Problem('Choose a new PIN of 4 to 6 digits.');
-    await checkSecret(env, 'pin', String(b.pin || ''), now);
-    await setMeta(env, 'pin', await seal(env, `pin:${b.next}`));
-    await env.DB.prepare('INSERT INTO events (at, text) VALUES (?, ?)').bind(now, 'PIN changed').run();
+  async details(env, id, b) { await changeDetails(env, id, d => { for (const k in LIMITS) d[k] = words(b[k], LIMITS[k]); }); },
+  async note(env, id, b, now) { const text = words(b.text, 300); await changeDetails(env, id, d => { if (text) d.note = { text, at: now }; else delete d.note; }); },
+  async forgetTimer(env, id, b) { await changeDetails(env, id, d => { d.saved = (d.saved || []).filter(x => x.name !== b.name); }); },
+  async pin(env, id, b, now) {
+    goodPin(b.next);
+    await checkPin(env, id, b.pin, now);
+    await env.DB.batch([env.DB.prepare('UPDATE people SET pin = ? WHERE id = ?').bind(await pinSeal(env, id, b.next), id), env.DB.prepare('INSERT INTO events (person, at, text) VALUES (?, ?, ?)').bind(id, now, 'PIN changed')]);
+  },
+  async newCode(env, id, b, now) {
+    if (!b.pin) return json({ needsPin: true });
+    await checkPin(env, id, b.pin, now);
+    const code = newCode();
+    await env.DB.prepare('UPDATE people SET code = ? WHERE id = ?').bind(await codeSeal(env, code), id).run();
+    return json({ ...await view(env, id, now), code: showCode(code) });
+  },
+  // The server never sends an invitation. The user shares the link themselves.
+  async invite(env, id, b, now) {
+    const name = words(b.name, 20), s = (await load(env, id)).state, code = newCode();
+    if (!name) throw new Problem('Enter their first name.');
+    const waiting = (await env.DB.prepare("SELECT name FROM invites WHERE owner = ? AND status IN ('sent', 'agreed') AND created > ?").bind(id, now - INVITE_DAYS * 1440 * MIN).all()).results;
+    if ([...s.contacts, ...waiting].some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Problem('You already have a contact or invitation with that name.');
+    if (s.contacts.length + waiting.length >= MOST_CONTACTS) throw new Problem(`You can have up to ${MOST_CONTACTS} contacts. Remove one first.`);
+    await env.DB.prepare('INSERT INTO invites (owner, name, code, created) VALUES (?, ?, ?, ?)').bind(id, name, await codeSeal(env, code), now).run();
+    return json({ ...await view(env, id, now), invited: { name, code: showCode(code), path: `/join#${code}` } });
+  },
+  async uninvite(env, id, b) { await env.DB.prepare('DELETE FROM invites WHERE id = ? AND owner = ?').bind(+b.id || 0, id).run(); },
+  // For someone who already has the app.
+  async accept(env, id, b, now) {
+    const f = await findCode(env, b.code, now);
+    if (f.kind !== 'invite') throw new Problem('That code is not an invitation.');
+    if (f.owner === id) throw new Problem('That is your own invitation. Send it to someone else.');
+    await useInvite(env, f, id, now);
+  },
+  async leave(env, id, b, now) { await change(env, +b.id || 0, now, s => between.leave(s, now, { person: id })); },
+  async ask(env, id, b, now) { await change(env, +b.id || 0, now, s => between.ask(s, now, { person: id })); },
+  async erase(env, id, b, now) {
+    if (!b.pin) return json({ needsPin: true });
+    await checkPin(env, id, b.pin, now);
+    if (anyLive((await load(env, id)).state)) throw new Problem('An alert is active. Check in first.', 409);
+    const others = (await env.DB.prepare('SELECT id, state FROM people WHERE id != ?').bind(id).all()).results.filter(p => JSON.parse(p.state).contacts.some(c => c.user === id));
+    for (const p of others) await change(env, p.id, now, s => between.leave(s, now, { person: id }));
+    // Real contacts are told they are no longer needed, before everything is deleted.
+    if ((await load(env, id)).state.contacts.some(c => c.user)) { await change(env, id, now, s => actions.contacts(s, now, { list: s.contacts.filter(c => !c.user) })); await flush(env, now); }
+    await removePerson(env, id);
+    return json({ setup: true }, 200, { 'set-cookie': '__Host-d=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict' });
   }
 };
 
 // A contact's link names one contact and one alert, and is signed so it can't be guessed.
 async function contactView(env, req, b, now) {
-  const [i, run, sig] = String(req.headers.get('x-link') || '').split('.');
-  if (!sig || !same(sig, await seal(env, `contact:${i}.${run}`))) throw new Problem('This link is not right. Open it again from the message.', 404);
-  const at = +i, r = +run;
+  const [who, i, run, sig] = String(req.headers.get('x-link') || '').split('.');
+  if (!sig || !same(sig, await seal(env, `contact:${who}.${i}.${run}`))) throw new Problem('This link is not right. Open it again from the message.', 404);
+  const at = +i, r = +run, owner = +who;
   const ended = { error: 'This alert has ended.' };
-  if (b) await change(env, now, s => onRun(s, r, t => t.run === r || b.action === 'undo' ? rules.contact(t, now, { i: at, action: b.action, news: b.news }) : ended) || ended);
-  else await change(env, now, s => onRun(s, r, t => t.run === r && isLive(t) && t.told.includes(at) && unopened(t, at) ? open(t, at) : null));
-  const s = (await load(env)).state, t = trackOf(s, r), live = !!t && t.run === r && isLive(t) && t.told.includes(at), you = s.contacts[at]?.name || '';
+  if (b) await change(env, owner, now, s => onRun(s, r, t => t.run === r || b.action === 'undo' ? rules.contact(t, now, { i: at, action: b.action, news: b.news }) : ended) || ended);
+  else await change(env, owner, now, s => onRun(s, r, t => t.run === r && isLive(t) && t.told.includes(at) && unopened(t, at) ? open(t, at) : null));
+  const row = await load(env, owner);
+  if (!row) throw new Problem('This alert has ended.', 404);
+  const s = row.state, t = trackOf(s, r), live = !!t && t.run === r && isLive(t) && t.told.includes(at), you = s.contacts[at]?.name || '';
   const out = { now, name: s.name, you, live, zone: s.tz, canUndo: !live && !!t && t.undo?.by === at && t.undo.state.run === r && t.undo.until > now, pausedUntil: s.phase === 'paused' && s.run === r ? s.pausedUntil : 0 };
   if (!live) return out;
   // Private details are sent only while this contact has an active alert.
-  const d = await readDetails(env), seen = +await getMeta(env, 'seen') || 0;
+  const d = await readDetails(env, owner), seen = await env.DB.prepare('SELECT seen FROM people WHERE id = ?').bind(owner).first('seen');
   return {
-    ...out, sos: t.sos, timer: !!t.timer, dueAt: t.due, updates: UPDATES, last: s.last || 0, seen,
+    ...out, test: !!t.quick, pretend: !s.contacts[at].user, sos: t.sos, timer: !!t.timer, dueAt: t.due, updates: UPDATES, last: s.last || 0, seen,
     handling: t.phase === 'handling' ? (t.handler === at ? 'you' : s.contacts[t.handler].name) : '', cant: t.cant.includes(at),
     addr: d.addr || '', med: d.med || '', access: d.access || '', care: d.care || '', note: d.note || null, plan: t.timer ? d.plan || '' : '', more: t.timer ? d.more || '' : ''
   };
@@ -256,15 +370,16 @@ async function handle(req, env, ctx, now) {
     if (!body || typeof body !== 'object') throw new Problem('That request could not be read.');
   } else if (req.method !== 'GET') throw new Problem('Not allowed.', 405);
   if (name === 'contact') { const v = await contactView(env, req, body, now); if (body) ctx.waitUntil(flush(env, now)); return json(v); }
-  if (name === 'setup' && body) return post.setup(env, req, body, now);
-  if (!await signedIn(env, req)) return json({ setup: true }, 401);
-  if (now - (+await getMeta(env, 'seen') || 0) > MIN) await setMeta(env, 'seen', now);
-  if (name === 'status' && !body) return json({ ...await view(env, now), key: publicKey(JSON.parse(env.VAPID_KEY)) });
+  if (body && Object.hasOwn(beforeSignIn, name)) return beforeSignIn[name](env, body, now);
+  const id = await signedIn(env, req);
+  if (!id) return json({ setup: true }, 401);
+  await env.DB.prepare('UPDATE people SET seen = ?1 WHERE id = ?2 AND seen < ?1 - 60000').bind(now, id).run();
+  if (name === 'status' && !body) return json({ ...await view(env, id, now), key: publicKey(JSON.parse(env.VAPID_KEY)) });
   if (!body || !Object.hasOwn(post, name)) throw new Problem('Not found.', 404);
-  const early = await post[name](env, req, body, now);
+  const early = await post[name](env, id, body, now);
   if (early) return early;
   await flush(env, now);
-  return json(await view(env, now));
+  return json(await view(env, id, now));
 }
 
 const clock = env => env.TEST_CLOCK ? getMeta(env, 'test_now').then(v => +v || Date.now()) : Date.now();

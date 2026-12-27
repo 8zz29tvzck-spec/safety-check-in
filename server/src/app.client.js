@@ -3,6 +3,10 @@ const DEMO = 'https://8zz29tvzck-spec.github.io/safety-check-in/';
 const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 let d = null, skew = 0, busy = false, form = {}, pushOn = null, urgent = '';
+// An invitation link opens /join#CODE. The code is kept for this tab only, then taken out of the address.
+if (location.pathname === '/join') { sessionStorage.join = location.hash.slice(1); history.replaceState(null, '', '/'); }
+let joinCode = sessionStorage.join || '', newCode = '', invited = null;
+const useJoin = () => { const c = joinCode; joinCode = ''; delete sessionStorage.join; return c; };
 const now = () => Date.now() + skew;
 
 // Building blocks
@@ -63,7 +67,7 @@ async function send(name, body, said, to) {
 }
 const act = (action, extra, said, to = '') => send('act', { action, ...extra }, said, to);
 const urgentKey = x => [x.main, x.timer].map(t => t && (t.live || ['late', 'last'].includes(t.phase)) ? 1 : 0).join('');
-function take(out) { d = out; skew = out.now - Date.now(); urgent = urgentKey(out); document.documentElement.classList.toggle('large', localStorage.large === '1'); }
+function take(out) { if (out.code) newCode = out.code; if (out.invited) invited = out.invited; d = out; skew = out.now - Date.now(); urgent = urgentKey(out); document.documentElement.classList.toggle('large', localStorage.large === '1'); }
 
 const here = () => decodeURIComponent(location.hash.slice(1));
 function go(to, replace) { form = {}; if (here() === to) { draw(); focusTop(); return; } if (replace) { history.replaceState(null, '', to ? `#${to}` : '/'); draw(); focusTop(); } else location.hash = to; }
@@ -72,18 +76,47 @@ function focusTop() { scrollTo(0, 0); $('screen').querySelector('h1')?.focus({ p
 const checkIn = () => { const wasLive = d.main.live || d.timer?.live, told = and([...new Set([...d.main.told, ...(d.timer?.told || [])].map(t => t.name))]); act('checkIn', {}, '', 'done').then(ok => { if (ok) { form.told = wasLive ? told : ''; draw(); } }); };
 // Opens the phone's own Messages app. The user chooses who gets it and taps Send.
 const ownText = () => { location.href = `sms:?&body=${encodeURIComponent('TEST from my check-in app: I need help. Please call me now.')}`; };
-const cover = first => `If you miss it, we alert ${first}${d.contacts.length > 1 ? ` first, then ${and(d.contacts.slice(1).map(c => c.name))}` : ''}.`;
-const firstHow = c => c.app ? `notify ${c.name} in the app, then text if it isn't opened in ${d.timing.textAfter} minutes` : `text ${c.name}`;
+const cover = first => first ? `If you miss it, we alert ${first}${d.contacts.length > 1 ? ` first, then ${and(d.contacts.slice(1).map(c => c.name))}` : ''}.` : 'If you miss it, nobody is told. You have no contacts yet.';
+const firstHow = c => c.user ? `notify ${c.name}, then again if it isn't opened in ${d.timing.textAfter} minutes` : c.app ? `notify ${c.name} in the app, then text if it isn't opened in ${d.timing.textAfter} minutes` : `text ${c.name}`;
+const real = () => d.contacts.filter(c => c.user), pretend = () => d.contacts.filter(c => !c.user), unready = () => real().filter(c => !c.ready), isAre = l => `${and(l.map(c => c.name))} ${l.length > 1 ? 'are' : 'is'}`;
+// Says who will really be told, so a test is never mistaken for a private one.
+const whoIsReal = test => box(real().length ? 'peach' : 'blue', lab(real().length ? `${isAre(real())} real` : 'Nobody else is told'),
+  real().length > 0 && T(`${test ? 'They get notifications on their own phone, marked TEST. Tell them first.' : 'They get a real alert on their own phone.'}`), unready().length > 0 && T(`${isAre(unready())} not getting notifications, so call them instead.`), pretend().length > 0 && T(`${isAre(pretend())} pretend. Their messages come to this phone, marked TEST.`));
+const lookUp = async code => { say(); try { const out = await api('lookup', { code }); Object.assign(form, out, { code }); draw(); focusTop(); } catch (e) { form.kind = ''; draw(); say('', e.message); } };
+const enter = e => { e.preventDefault(); lookUp(form.code); };
+const codeForm = (label, button) => h('form', { onSubmit: enter }, field(label, 'code', { required: true, autocapitalize: 'characters', spellcheck: 'false' }), h('button', { cls: 'main' }, button));
+const signUp = async e => {
+  e.preventDefault(); if (busy) return; busy = true; say();
+  try { const out = await api('setup', { ...form, grace: String(form.grace || ''), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); newCode = out.code || ''; useJoin(); take(await api('status')); go(newCode ? 'code' : '', true); draw(); focusTop(); readPush(); } catch (x) { say('', x.message); scrollTo(0, 0); } finally { busy = false; }
+};
+const pinField = (label, hint) => field(label, 'pin', { type: 'password', inputmode: 'numeric', pattern: '[0-9]{4,6}', required: true }, hint);
+const invitation = (yes, no) => [H(`${form.from} wants you to be their safety contact`), P('You decide. Nothing is sent to you unless you accept.'),
+  rows([['If something may be wrong', `You get a notification when ${form.from} misses a check-in or asks for help.`], ['What you do', `Try to reach them, then say what you found. You decide whether to call 000. This app never does.`], ['What you see', 'Details they chose to share, such as an address. Only during an alert.'], ['What we keep about you', `Your first name, a PIN and what your phone needs to receive notifications. ${form.from} sees your name, your replies and whether your notifications are on.`], ['Changing your mind', 'You can stop at any time in the app.']], 'stack'),
+  box('peach', T('This is a private test. Don\'t rely on it in an emergency.')), btn('Accept', yes, 'main'), btn('No thanks', no)];
+const copy = async (text, said) => { try { await navigator.clipboard.writeText(text); say(said); } catch { say('', 'That could not be copied. Press and hold the code to copy it.'); } };
+const installSteps = () => h('ol', null, ['Tap the Share button in Safari.', 'Choose Add to Home Screen, then Add.', 'Open Check-in test from your Home Screen.'].map(t => h('li', null, t)));
 const names = { handling: 'Handling it', cant: 'Can\'t help', opened: 'Opened the alert', told: 'Alerted' };
 
 const screens = {
-  install: () => [H('Add this to your Home Screen'), P('iPhone only allows notifications for apps on the Home Screen.'), h('ol', null, ['Tap the Share button in Safari.', 'Choose Add to Home Screen, then Add.', 'Open Check-in test from your Home Screen.'].map(t => h('li', null, t))), P('Enter your setup code there, not here.')],
+  // Everything a person sees before they are signed in. What the code is decides what comes next.
   setup: () => {
-    form.time ??= '09:00'; form.grace ??= 30;
-    return [H('Set up your test'), P('Every message comes to this phone only, including the ones your contacts would get. Your pretend contacts are Kim and Jordan.'),
-      h('form', { onSubmit: async e => { e.preventDefault(); say(); try { await api('setup', { ...form, grace: String(form.grace), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); take(await api('status')); go('', true); draw(); focusTop(); } catch (x) { say('', x.message); scrollTo(0, 0); } } },
-        field('Setup code', 'code', { required: true, autocapitalize: 'characters', spellcheck: 'false' }), field('Your first name', 'name', { required: true, maxlength: 30 }), field('Check in every day by', 'time', { type: 'time', required: true }),
-        lab('Time to respond before contacts are alerted'), graces(), field('PIN', 'pin', { type: 'password', inputmode: 'numeric', pattern: '[0-9]{4,6}', required: true }, '4 to 6 digits. You need it to check in once contacts are alerted.'), h('button', { cls: 'main' }, 'Set up'))];
+    const phone = iOS && !installed;
+    if (joinCode && !form.tried) { form.tried = true; lookUp(joinCode); return [P('Loading')]; }
+    if (form.kind === 'declined') return [H('You said no'), P(`${form.from} will see that in their app. You won't get any alerts, and you can close this page.`)];
+    if (form.kind === 'invite' && !form.agreed) { const answer = yes => async () => { say(); try { await api('answer', { code: form.code, yes }); if (yes) form.agreed = true; else { form.kind = 'declined'; useJoin(); } draw(); focusTop(); } catch (e) { say('', e.message); } }; return invitation(answer(true), answer(false)); }
+    if (phone) return form.kind === 'invite' ? [H('One more step'), P(`${form.from} can't alert you yet. iPhone only allows notifications for apps on the Home Screen.`), box('blue', lab('Your code'), h('p', { cls: 'code' }, codeText(form.code)), btn('Copy the code', () => copy(codeText(form.code), 'Code copied.'))), installSteps(), P('Then enter the code there to finish.')]
+      : [H('Add this to your Home Screen'), P('iPhone only allows notifications for apps on the Home Screen.'), installSteps(), P('Enter your code there, not here.')];
+    if (form.kind === 'invite') { form.name ??= ''; return [H('Set up your sign-in'), P(`This takes a minute. Then ${form.from} will see that you are their contact.`), h('form', { onSubmit: signUp }, field('Your first name', 'name', { required: true, maxlength: 30 }), pinField('Choose a PIN', '4 to 6 digits. You need it if you sign in again or turn on check-ins of your own.'), h('button', { cls: 'main' }, 'Finish'))]; }
+    if (form.kind === 'person') return [H('Welcome back'), h('form', { onSubmit: signUp }, pinField('Your PIN'), h('button', { cls: 'main' }, 'Sign in'))];
+    if (form.kind === 'first') { form.time ??= '09:00'; form.grace ??= 30; return [H('Set up your test'), P('You start with two pretend contacts, Kim and Jordan. Their messages come to this phone only.'), h('form', { onSubmit: signUp }, field('Your first name', 'name', { required: true, maxlength: 30 }), field('Check in every day by', 'time', { type: 'time', required: true }), lab('Time to respond before contacts are alerted'), graces(), pinField('PIN', '4 to 6 digits. You need it to check in once contacts are alerted.'), h('button', { cls: 'main' }, 'Set up'))]; }
+    return [H('Enter your code'), P('Use your own sign-in code, or the code from an invitation.'), codeForm('Code', 'Continue')];
+  },
+  code: () => newCode ? [H('Save your sign-in code'), P('You need this and your PIN if you change phones or reinstall the app. We can\'t show it again.'), box('blue', h('p', { cls: 'code' }, newCode), btn('Copy the code', () => copy(newCode, 'Code copied.'))), P('Keep it somewhere private, such as a password manager.'), btn('I\'ve saved it', () => { newCode = ''; go('', true); draw(); }, 'main')] : [H('Your code is hidden'), P('If you didn\'t save it, make a new one in Settings.'), btn('Done', () => go(''), 'main')],
+  // An invitation opened by someone who already has the app.
+  join: () => {
+    if (joinCode && !form.tried) { form.tried = true; lookUp(useJoin()); return [P('Loading')]; }
+    if (form.kind === 'invite') return invitation(() => send('accept', { code: form.code }, `You are now ${form.from}'s contact.`, ''), async () => { try { await api('answer', { code: form.code, yes: false }); go('', true); draw(); say('You said no. They will see that in their app.'); } catch (e) { say('', e.message); } });
+    return [H('Enter an invitation code'), form.kind && P('That is a sign-in code, not an invitation.'), codeForm('Invitation code', 'Continue'), btn('Cancel', () => go(''))];
   },
   '': () => {
     const t = [d.main, d.timer].find(x => x?.live) || [d.main, d.timer].find(x => x && ['late', 'last'].includes(x.phase));
@@ -105,7 +138,7 @@ const screens = {
     return [H('Need more time?'), P('Move this one check-in. The ones after it stay the same.'), pick(choices.map(([m, t]) => [m, t, when(base + m * MIN)]), form.minutes, v => { form.minutes = v; }), T('If you miss the new time, your contacts are alerted as usual.'), btn('Save the new time', () => act('postpone', { minutes: form.minutes }, 'Check-in moved.'), 'main'), btn('Cancel', () => go(''))];
   },
   pause: () => { form.hours ??= 24; return [H('Pause check-ins?'), T('Nobody will be alerted if something happens while you are paused.', d.timer ? ' Your timer keeps running.' : ''), pick([[4, '4 hours'], [24, '24 hours'], [72, '3 days']].map(([v, t]) => [v, t, `Until ${low(when(now() + v * 60 * MIN))}`]), form.hours, v => { form.hours = v; }), toggle('Tell my contacts', '', form.tell, v => { form.tell = v; }), btn('Pause check-ins', () => act('pause', { hours: form.hours, tell: !!form.tell }, 'Check-ins are paused.'), 'main orange'), btn('Keep checking in', () => go(''))]; },
-  help: () => [H('Alert your contacts now?'), T(`We will ${firstHow(d.contacts[0])}.`, d.contacts[1] ? ` If there is no answer, we try ${and(d.contacts.slice(1).map(c => c.name))}.` : ''), box('blue', lab('This is a test'), T('The messages come to this phone, marked TEST. Nobody else is told.')), box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')), btn('Yes, alert them now', () => act('sos', {}, 'Your contacts are being alerted.'), 'main orange tall'), btn('Text from my own phone', ownText), P('This opens Messages. Nothing goes until you choose who and tap Send.'), btn('Cancel', () => go(''))],
+  help: () => [H('Alert your contacts now?'), !d.contacts[0] ? T('You have no contacts for us to alert. You can still text someone from your own phone.') : T(`We will ${firstHow(d.contacts[0])}.`, d.contacts[1] ? ` If there is no answer, we try ${and(d.contacts.slice(1).map(c => c.name))}.` : ''), d.contacts.length > 0 && whoIsReal(), box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')), d.contacts.length > 0 && btn('Yes, alert them now', () => act('sos', {}, 'Your contacts are being alerted.'), 'main orange tall'), btn('Text from my own phone', ownText), P('This opens Messages. Nothing goes until you choose who and tap Send.'), btn('Cancel', () => go(''))],
   steps: () => {
     const t = d.main, g = d.plan.grace, a = d.timing, at = m => time(t.due + m * MIN);
     if (t.quick) return [H('The quick test'), P('It runs every step in about seven minutes, using shorter gaps.'), btn('Done', () => go(''), 'main')];
@@ -114,11 +147,12 @@ const screens = {
       box('peach', lab('The app never calls 000'), T('Your contacts decide whether to call. If you are in danger, call 000 yourself if you can.')), btn('Done', () => go(''), 'main')];
   },
   history: () => [H('Activity'), P('Only you can see this.'), d.events.length ? rows(d.events.map(e => [e.text, when(e.at)])) : P('Nothing yet.'), btn('Done', () => go(''), 'main')],
-  messages: () => [H('Test messages'), P('Everything sent so far. Tap a contact\'s message to see what they would see.'), h('ul', { cls: 'log' }, d.messages.length ? d.messages.map(m => h('li', null, m.link !== '/' ? h('a', { href: m.link }, m.title) : h('b', null, m.title), T(m.body), P(sent(m)))) : h('li', null, 'No messages yet.')), btn('Done', () => go(''), 'main')],
-  settings: () => [H('Settings'), h('div', { cls: 'cards' },
-    card('Schedule', planText(d.plan), () => go('schedule')), card('Check-in method and PIN', d.plan.method === 'pin' ? 'PIN' : 'One tap', () => go('method')), card('Pretend contacts', and(d.contacts.map(c => c.name)), () => go('contacts')),
-    card('Emergency details', ['addr', 'med', 'access', 'care'].some(k => d.details[k]) ? 'Added' : 'Not added yet', () => go('details')), card('Notifications', pushOn ? 'On' : 'Off', () => go('notifications')), card('Run a quick test', 'Every step in about seven minutes', () => go('quick')), card('Test messages', 'What you and your contacts were sent', () => go('messages')), card('What isn\'t connected yet', 'Texts, calls, files and more', () => go('real')),
-    toggle('Larger text', 'Makes everything in this app bigger', localStorage.large === '1', v => { localStorage.large = v ? '1' : ''; document.documentElement.classList.toggle('large', v); })), btn('Done', () => go(''), 'main')],
+  messages: () => [H('Messages'), P('Everything sent so far. Tap a pretend contact\'s message to see what they would see.'), h('ul', { cls: 'log' }, d.messages.length ? d.messages.map(m => h('li', null, m.link !== '/' ? h('a', { href: m.link }, m.title) : h('b', null, m.title), T(m.body), P(sent(m)))) : h('li', null, 'No messages yet.')), btn('Done', () => go(''), 'main')],
+  settings: () => { const off = d.main.phase === 'off'; return [H('Settings'), h('div', { cls: 'cards' },
+    !off && card('Schedule', planText(d.plan), () => go('schedule')), card('Check-in method and PIN', d.plan.method === 'pin' ? 'PIN' : 'One tap', () => go('method')), !off && card('Contacts', and(d.contacts.map(c => c.name)) || 'None yet', () => go('contacts')), card('I have an invitation code', 'To be someone\'s contact', () => go('join')),
+    !off && card('Emergency details', ['addr', 'med', 'access', 'care'].some(k => d.details[k]) ? 'Added' : 'Not added yet', () => go('details')), card('Notifications', pushOn ? 'On' : 'Off', () => go('notifications')), !off && card('Run a quick test', 'Every step in about seven minutes', () => go('quick')), card('Messages', 'What you and your contacts were sent', () => go('messages')), card('What isn\'t connected yet', 'Texts, calls, files and more', () => go('real')), card('Your account', 'Sign-in code, turning off and deleting', () => go('account')),
+    !off && toggle('Let contacts ask if I\'m OK', 'You get a notification. It never starts an alert', !d.noAsks, v => act('asks', { on: v }, v ? 'Contacts can ask if you are OK.' : 'Contacts can no longer ask.', 'settings')),
+    toggle('Larger text', 'Makes everything in this app bigger', localStorage.large === '1', v => { localStorage.large = v ? '1' : ''; document.documentElement.classList.toggle('large', v); })), btn('Done', () => go(''), 'main')]; },
   schedule: () => {
     const p = d.plan; form.mode ??= p.every ? 'hours' : 'daily'; form.time ??= p.time; form.grace ??= p.grace; form.every ??= p.every || 12; form.days ??= p.days || [0, 1, 2, 3, 4, 5, 6]; form.isQuiet ??= !!p.quiet; form.from ??= p.quiet?.[0] || '22:00'; form.to ??= p.quiet?.[1] || '07:00';
     const hours = form.mode === 'hours';
@@ -129,16 +163,40 @@ const screens = {
   },
   method: () => { form.method ??= d.plan.method; return [H('How will you check in?'), pick([['tap', 'One tap', 'Quickest'], ['pin', 'PIN', 'Every check-in, and to move one or end a timer']], form.method, v => { form.method = v; }), P('Once contacts are alerted, checking in always needs your PIN. So does pausing or changing your settings. Face ID needs the App Store version.'), btn('Save', () => act('method', { method: form.method }, 'Check-in method saved.', 'settings'), 'main'), lab('Change your PIN'), field('Current PIN', 'pin', { type: 'password', inputmode: 'numeric' }), field('New PIN', 'next', { type: 'password', inputmode: 'numeric' }, '4 to 6 digits'), btn('Change PIN', () => send('pin', { pin: form.pin, next: form.next }, 'PIN changed.', 'settings')), btn('Cancel', () => go('settings'))]; },
   contacts: () => {
-    form.list ??= d.contacts.map(c => ({ ...c })); const l = form.list;
-    return [H('Pretend contacts'), box('blue', T('These people aren\'t real yet. Their messages come to this phone, marked TEST. Inviting real people comes later.')), P('We alert them in this order.'),
-      l.map((c, i) => h('div', { cls: 'person' }, h('label', null, `Contact ${i + 1}`, h('input', { value: c.name, maxlength: 20, autocomplete: 'off', onInput: e => { c.name = e.target.value; } })), toggle('Has the app', c.app ? 'Gets a notification first, then a text' : 'Gets texts only', c.app, v => { c.app = v; }), h('div', { cls: 'two' }, i > 0 && btn('Alert sooner', () => { l.splice(i - 1, 0, l.splice(i, 1)[0]); draw(); }), l.length > 1 && btn('Remove', () => { l.splice(i, 1); draw(); })))),
-      l.length < 3 && btn('Add a pretend contact', () => { l.push({ name: '', app: false }); draw(); }), btn('Save', () => act('contacts', { list: l }, 'Contacts saved.', 'settings'), 'main'), btn('Cancel', () => go('settings'))];
+    form.list ??= d.contacts.map(c => ({ ...c })); const l = form.list, was = JSON.stringify(d.contacts), changed = JSON.stringify(l) !== was;
+    return [H('Contacts'), P(l.length > 1 ? 'We alert them in this order.' : l.length ? 'We alert them if you miss a check-in.' : 'You have no contacts, so nobody is told if you miss a check-in.'),
+      l.map((c, i) => h('div', { cls: 'person' }, c.user ? [lab(`${i + 1}. ${c.name}`), P(c.ready ? 'Accepted your invitation. Their notifications are on.' : 'Accepted, but their notifications are off. They won\'t see an alert until they open the app and turn them on.')]
+        : [h('label', null, `${i + 1}. Pretend contact`, h('input', { value: c.name, maxlength: 20, autocomplete: 'off', onInput: e => { c.name = e.target.value; } })), toggle('Has the app', c.app ? 'Gets a notification first, then a text' : 'Gets texts only', c.app, v => { c.app = v; })],
+        h('div', { cls: 'two' }, i > 0 && btn('Alert sooner', () => { l.splice(i - 1, 0, l.splice(i, 1)[0]); draw(); }), btn('Remove', () => { l.splice(i, 1); draw(); })))),
+      (changed || pretend().length > 0) && [changed && T('You have changes to save. ', l.filter(c => c.user).length < real().length ? 'Anyone you removed is told they are no longer your contact.' : ''), btn('Save changes', () => act('contacts', { list: l }, 'Contacts saved.', 'contacts').then(ok => { if (ok) { form = {}; draw(); } }), 'main')],
+      d.invites.length > 0 && [lab('Invitations'), d.invites.map(v => h('div', { cls: 'person' }, lab(v.name), P({ sent: 'Not answered yet. The code runs out 7 days after you made it.', agreed: 'Said yes, but hasn\'t finished setting up. They don\'t get alerts yet.', declined: 'Said no.', expired: 'The code has run out. Invite them again if you still want to.' }[v.status]), btn(v.status === 'sent' || v.status === 'agreed' ? 'Cancel invitation' : 'Remove from this list', () => send('uninvite', { id: v.id }, 'Invitation removed.', 'contacts'))))],
+      !changed && l.length + d.invites.filter(v => ['sent', 'agreed'].includes(v.status)).length < d.most && [btn('Invite someone', () => JSON.stringify(l) === was ? go('invite') : say('', 'Save your changes first.'), changed || pretend().length ? '' : 'main'), btn('Add a pretend contact', () => { l.push({ name: '', app: false }); draw(); })], btn(changed ? 'Cancel changes' : 'Done', () => changed ? (form = {}, draw()) : go(''))];
+  },
+  invite: () => {
+    if (invited && form.made) {
+      const url = location.origin + invited.path, text = `Will you be my safety contact? If I miss a check-in, the app asks you to see if I'm OK. This link explains it, and you can say no. Your code is ${invited.code}.`;
+      return [H(`Send this to ${invited.name}`), P('We don\'t contact them. You send it yourself, and they can say yes or no.'), box('blue', lab('Their code'), h('p', { cls: 'code' }, invited.code), P('It works once and runs out in 7 days. We can\'t show it again.')), navigator.share ? btn('Share the invitation', () => navigator.share({ text, url }).catch(() => {}), 'main') : '', btn('Copy the invitation', () => copy(`${text} ${url}`, 'Invitation copied.'), navigator.share ? '' : 'main'), T(`${invited.name} gets no alerts until they accept and finish setting up.`), btn('Done', () => go('contacts'))];
+    }
+    return [H('Invite a contact'), P('Choose someone you trust who can check on you.'), field('Their first name', 'who', { maxlength: 20 }), btn('Make an invitation', () => send('invite', { name: form.who }).then(ok => { if (ok) { form.made = true; draw(); focusTop(); } }), 'main'), btn('Cancel', () => go('contacts'))];
+  },
+  watch: id => {
+    const w = d.watching.find(x => x.id === +id); if (!w) return [H('You are not their contact now'), btn('Done', () => go(''), 'main')];
+    if (form.sure) return [H(`Stop being ${w.name}'s contact?`), T(`You won't get any more alerts about ${w.name}. We will tell them, so they can choose someone else.`), btn('Yes, stop', () => send('leave', { id: w.id }, `You are no longer ${w.name}'s contact.`, ''), 'main orange'), btn('Keep being their contact', () => { form.sure = false; draw(); focusTop(); })];
+    return [H(w.name), w.alert ? box('peach', lab(w.test ? 'A test alert is active' : 'An alert is active'), h('a', { cls: 'button', href: w.alert }, 'Open the alert')) : [P(watchText(w)),
+      !w.off && !w.noAsks && !w.asked && [btn(`Ask if ${w.name} is OK`, () => send('ask', { id: w.id }, `We asked ${w.name}. You will get a notification when they answer.`), 'main'), P('This sends one notification. It doesn\'t start an alert.')], w.noAsks && P(`${w.name} has turned off "Are you OK?" requests.`), T(`If you are worried, call ${w.name}. In an emergency, call 000.`), btn('Stop being their contact', () => { form.sure = true; draw(); focusTop(); })], btn('Done', () => go(''))];
+  },
+  begin: () => { form.time ??= '09:00'; form.grace ??= 30; return [H('Turn on your own check-ins'), P('We ask if you are OK each day. If you don\'t answer, we alert the contacts you choose.'), field('Check in every day by', 'time', { type: 'time', required: true }), lab('Time to respond before contacts are alerted'), graces(), btn('Turn on check-ins', () => act('begin', { time: form.time, grace: form.grace }, 'Check-ins are on. Now invite a contact.', 'contacts'), 'main'), btn('Cancel', () => go(''))]; },
+  account: () => {
+    if (form.erase) return [H('Delete your account?'), T('This deletes your check-ins, details, messages and history from the server. It can\'t be undone.'), real().length > 0 && T(`${and(real().map(c => c.name))} will be told they are no longer your contact.`), d.watching.length > 0 && T(`${and(d.watching.map(w => w.name))} will be told you are no longer their contact.`), btn('Delete everything', () => send('erase', {}).then(() => { if (!d) say('Your account has been deleted.'); }), 'main orange'), btn('Keep my account', () => { form.erase = false; draw(); focusTop(); })];
+    const off = d.main.phase === 'off';
+    return [H('Your account'), P(`Signed in as ${d.name}.`), lab('Sign-in code'), P('You need your code and PIN if you change phones or reinstall the app. A new code replaces the old one.'), btn('Make a new code', () => send('newCode', {}, '', 'code')),
+      !off && [lab('Turn off check-ins'), P('Nobody will be alerted for you until you turn them on again. You stay a contact for others.'), btn('Turn off check-ins', () => act('stop', {}, 'Check-ins are off.'))], lab('Delete your account'), btn('Delete my account', () => { form.erase = true; draw(); focusTop(); }), btn('Done', () => go('settings'), 'main')];
   },
   details: () => { for (const k of ['addr', 'med', 'access', 'care']) form[k] ??= d.details[k] || ''; return [H('Emergency details'), P('Contacts see these only during an alert. You can leave any of them blank. They are encrypted before they are saved.'), field('Home address', 'addr', { maxlength: 160 }), field('Medical notes', 'med', { rows: 3, maxlength: 300 }), field('Getting in', 'access', { maxlength: 200 }, 'Such as where a spare key is, or who can let someone in'), field('People or pets who need care', 'care', { rows: 3, maxlength: 300 }), P('For this test, made-up details are fine.'), btn('Save', () => send('details', { addr: form.addr, med: form.med, access: form.access, care: form.care }, 'Details saved.', 'settings'), 'main'), btn('Cancel', () => go('settings'))]; },
   notifications: () => [H('Notifications'), pushOn ? [T('Notifications are on for this phone.'), P('A missed check-in shows as a normal notification. A Home Screen app can\'t ring when your iPhone is on silent, and Focus can hide it. The App Store version can use a real alarm.')] : pushBox(), btn('Done', () => go('settings'), 'main')],
-  quick: () => [H('Run a quick test'), P('This runs a missed check-in with short gaps. Leave the messages unopened and lock your phone to see every step. You can stop it at any time by checking in.'), P('Your usual schedule starts again afterwards.'), btn('Start the quick test', () => act('quickTest', {}, 'Quick test started. The first message comes in about a minute.'), 'main'), btn('Cancel', () => go('settings'))],
+  quick: () => [H('Run a quick test'), P('This runs a missed check-in with short gaps. Leave the messages unopened and lock your phone to see every step. You can stop it at any time by checking in.'), whoIsReal(true), P('Your usual schedule starts again afterwards.'), btn('Start the quick test', () => act('quickTest', {}, 'Quick test started. The first message comes in about a minute.'), 'main'), btn('Cancel', () => go('settings'))],
   real: () => [H('What isn\'t connected yet'), P('Check-ins, timers, warnings and the alert steps are real, and run on a server even when your phone is off.'), rows([
-    ['Texts and calls', 'They arrive here as notifications marked TEST, until you approve a provider.'], ['Real contacts', 'They will need to accept an invitation first.'], ['Loud alarm', 'Needs the App Store version. For now you get a normal notification.'], ['Files, messages and email', 'Real storage waits until after the trial and a security test.'], ['Check in by text', 'Needs the text provider. This app needs internet to check in.'], ['"Are you OK?" requests', 'Need contacts to have their own sign-in.'], ['Face ID, location and battery', 'Not built yet.'], ['Voice notes, and parent and child', 'Planned for a later release.']], 'stack'),
+    ['Texts and calls', 'Nobody is texted or called yet. A pretend contact\'s text arrives here, marked TEST.'], ['Contacts without the app', 'Real contacts need this app to get an alert, because texts aren\'t connected.'], ['Loud alarm', 'Needs the App Store version. For now you get a normal notification.'], ['Files, messages and email', 'Real storage waits until after the trial and a security test.'], ['Check in by text', 'Needs the text provider. This app needs internet to check in.'], ['Face ID, location and battery', 'Not built yet.'], ['Voice notes, and parent and child', 'Planned for a later release.']], 'stack'),
     T('You can try these with made-up people in the ', h('a', { href: DEMO, target: '_blank', rel: 'noopener' }, 'demonstration'), '. Nothing there is sent or connected to this app.'), btn('Done', () => go(''), 'main')]
 };
 const graces = () => pick([[15, '15 min'], [30, '30 min'], [60, '1 hour']], +form.grace, v => { form.grace = v; }, 'chips');
@@ -147,9 +205,19 @@ const pushCan = () => 'serviceWorker' in navigator && 'PushManager' in window &&
 const pushBox = () => { const blocked = pushCan() && Notification.permission === 'denied'; return box('peach', lab('Notifications are off'), T(!pushCan() ? 'This browser can\'t receive the messages. Open the app from your Home Screen.' : blocked ? 'Turn them on for Check-in test in your phone\'s Settings.' : 'No warning or test message can reach you.'), pushCan() && !blocked && btn('Turn on notifications', turnOn, 'main orange')); };
 const staleBox = () => d.lastRun && now() - d.lastRun > 200000 && box('peach', lab('The timer has stopped'), T('The server has not run its checks for a few minutes. Don\'t rely on this test until this message goes.'));
 
+const codeText = c => { const x = String(c).toUpperCase().replace(/[^A-Z0-9]/g, ''); return `${x.slice(0, 5)}-${x.slice(5)}`; };
+const watchText = w => w.off ? `${w.name} has check-ins turned off, so you won't get alerts.` : w.paused ? `Paused until ${low(when(w.paused))}. No alerts until then.` : w.asked ? `You asked if they are OK at ${time(w.asked)}. No answer yet.` : 'No alert right now.';
+const watchList = () => d.watching.length > 0 && [lab('People you look out for'), h('div', { cls: 'cards' }, d.watching.map(w => w.alert ? h('a', { cls: 'button orange', href: w.alert }, `${w.test ? 'Test alert' : 'Alert'} for ${w.name}. Open now`) : card(w.name, watchText(w), () => go(`watch-${w.id}`))))];
+// Someone who is only a contact, with no check-ins of their own.
+const contactHome = () => [staleBox(), pushOn === false && pushBox(), H(d.watching.length ? pushOn ? 'You\'re all set' : 'Almost done' : `Hello, ${d.name}`), P(d.watching.length ? pushOn ? 'We will notify you here if someone needs you.' : 'Turn on notifications so you don\'t miss an alert.' : 'You aren\'t anyone\'s contact right now.'), watchList(),
+  box('blue', lab('Want check-ins of your own?'), T('We ask if you are OK, and alert people you choose if you don\'t answer.'), btn('Turn on my check-ins', () => go('begin'))), btn('Settings', () => go('settings'))];
 function homeScreen() {
+  if (d.main.phase === 'off') return contactHome();
+  const quiet = unready();
   const m = d.main, t = d.timer, paused = m.phase === 'paused', soon = m.phase === 'reminded';
-  return [staleBox(), pushOn === false && pushBox(),
+  return [staleBox(), pushOn === false && pushBox(), d.watching.some(w => w.alert) && watchList(),
+    d.ask && box('peach', lab(`${d.ask.name} asks if you are OK`), T('Tap I\'m OK and we will tell them.')),
+    !d.contacts.length ? box('peach', lab('Nobody is looking out for you'), T('If you miss a check-in, nobody is told.'), btn('Invite a contact', () => go('invite'))) : quiet.length > 0 && box('peach', lab(`${isAre(quiet)} not getting alerts`), T('Ask them to open the app and turn on notifications.')),
     h('p', { cls: `tag${paused || soon ? ' peach' : ''}` }, m.quick ? 'Quick test running' : paused ? 'Paused' : soon ? 'Check in now' : 'Check-ins on'),
     h('div', null, P(paused ? 'Check-ins start again' : m.moved ? 'Next check-in, moved' : 'Next check-in'), H(when(paused ? m.pausedUntil : m.due))),
     h('div', null, T(paused ? `Nobody will be alerted until then. The next check-in after that is ${low(when(m.nextDue))}.` : cover(m.first)), !paused && link('See what happens', 'steps')),
@@ -159,25 +227,27 @@ function homeScreen() {
     btn('Get help now', () => go('help'), 'help'), !t && !m.quick && btn('Start a timer', () => go('timer')),
     !paused && !m.quick && h('div', { cls: 'two' }, btn('More time', () => go('more')), btn('Pause', () => go('pause'))),
     btn(['Files and messages ', h('small', null, 'Not connected yet')], () => go('real')), btn('Settings', () => go('settings')),
+    !d.watching.some(w => w.alert) && watchList(),
     lab('Recent activity'), rows(d.events.slice(0, 4).map(e => [e.text, when(e.at)])), btn('See all activity', () => go('history'))];
 }
 const left = t => { const s = Math.max(0, Math.ceil((t.alertAt - now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 function alarmScreen(t) {
   const over = now() >= t.alertAt;
-  return [T(t === d.timer ? 'Your timer ended' : 'You missed a check-in'), H('Are you OK?'), gap(), h('div', { cls: 'centre', role: 'timer' }, h('div', { id: 'count', 'data-over': String(over) }, over ? 'Now' : left(t)), T(over ? `${t.first} is about to be alerted` : `until ${t.first} is alerted`)), gap(),
+  return [T(t === d.timer ? 'Your timer ended' : 'You missed a check-in'), H('Are you OK?'), gap(), h('div', { cls: 'centre', role: 'timer' }, h('div', { id: 'count', 'data-over': String(over) }, over ? 'Now' : left(t)), T(!t.first ? 'You have no contacts for us to alert' : over ? `${t.first} is about to be alerted` : `until ${t.first} is alerted`)), gap(),
     btn('I\'m OK, check in', checkIn, 'main white tall'), btn('Get help now', () => go('help'), 'clear'), !t.quick && t === d.main && btn('I need more time', () => go('more'), 'clear'), T('Due ', low(when(t.due)), '. This test can\'t sound an alarm on a locked iPhone.')];
 }
 function alertScreen(t) {
   return [h('p', { cls: 'tag orange' }, 'Alert active'), H(t.handler ? `${t.handler} is handling it` : `${and(t.told.map(x => x.name))} ${t.told.length > 1 ? 'have' : 'has'} been alerted`), P('Check in now with your PIN and we will tell everyone you are safe.'), rows(t.told.map(x => [x.name, names[x.state]])),
-    box('blue', T('This is a test. Your pretend contacts\' messages came to this phone.'), link('See their messages', 'messages')), btn('I\'m OK, check in', checkIn, 'main tall'), t.sos && btn('Text from my own phone', ownText), box('peach', T('In immediate danger, call 000 yourself. This app does not contact police.'))];
+    ...[unready().filter(c => t.told.some(x => x.name === c.name))].map(l => l.length > 0 && box('peach', lab(`${and(l.map(c => c.name))} may not have seen this`), T('Their notifications are off. Call them yourself if you can.'))),
+    t.told.some(x => pretend().some(c => c.name === x.name)) && box('blue', T('Pretend contacts\' messages came to this phone.'), link('See their messages', 'messages')), t.quick && real().length > 0 && T('This is a quick test, so real contacts\' messages are marked TEST.'), btn('I\'m OK, check in', checkIn, 'main tall'), t.sos && btn('Text from my own phone', ownText), box('peach', T('In immediate danger, call 000 yourself. This app does not contact police.'))];
 }
 
 function draw(forced) {
   let name = forced || (d ? here() : 'setup');
-  if (name === 'setup' && iOS && !installed) name = 'install';
+  const [base, arg] = name.split('-'); if (arg) name = base;
   if (d && (name === 'setup' || !Object.hasOwn(screens, name))) name = '';
   const at = document.activeElement?.id || '', y = scrollY, root = $('screen');
-  root.replaceChildren(...screens[name]().flat(9).filter(Boolean));
+  root.replaceChildren(...screens[name](arg).flat(9).filter(Boolean));
   document.body.className = document.body.classList.contains('busy') ? 'busy' : '';
   document.body.classList.toggle('alarm', name === '' && !!d && !d.main.live && !d.timer?.live && urgent.includes('1'));
   if (at && at !== 'screen') $(at)?.focus(); scrollTo(0, y);
@@ -205,7 +275,8 @@ async function refresh() {
     const first = !d, changed = first || shape(out) !== shape(d), alarmed = (first || urgentKey(out) !== urgent) && urgentKey(out).includes('1');
     take(out);
     if ($('problem').dataset.offline) say();
-    if (alarmed && here() !== 'help') { go('', true); draw(); focusTop(); } else if (first || (changed && LIVE.includes(here()))) draw();
+    if (joinCode && !alarmed) { go('join', true); draw(); return; }
+    if (alarmed && here() !== 'help') { go('', true); draw(); focusTop(); } else if (first || (changed && (LIVE.includes(here()) || here().startsWith('watch-')))) draw();
     readPush();
   } catch (e) { if (e.message) { if (!d) $('screen').replaceChildren(T(e.message), btn('Try again', refresh, 'main')); else { say('', 'No connection. What you see may be out of date.'); $('problem').dataset.offline = '1'; } } }
 }

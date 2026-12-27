@@ -19,6 +19,7 @@ function draw(d) {
   const when = ms => new Intl.DateTimeFormat('en-AU', { timeZone: d.zone, weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(ms).replace(/\u202f/g, ' ');
   const mine = d.handling === 'you', other = d.handling && !mine;
   show($('tag'), d.live && !d.handling);
+  $('testNote').textContent = d.test ? `${d.name} is running a test. Nothing is wrong.` : 'This is what your pretend contact would see.'; show($('testNote'), !!d.live && (d.test || d.pretend));
   $('title').textContent = !d.live ? (d.pausedUntil ? `${d.name} has paused check-ins` : 'This alert has ended') : mine ? 'You are handling this' : other ? `${d.handling} is handling this` : d.sos ? `${d.name} asked for help` : d.timer ? `${d.name} didn't end a timer` : `${d.name} missed a check-in`;
   $('detail').textContent = !d.live ? (d.canUndo ? `You confirmed ${d.name} is safe. You can undo this for 30 minutes.` : d.pausedUntil ? `There will be no alerts until ${when(d.pausedUntil)}.` : 'There is nothing more to do.')
     : mine ? 'We will ask you for an update in a while.' : other ? 'You can still confirm if you know they are safe.' : `${d.you}, we tried ${d.name} and got no answer.${d.cant ? ' You said you can\'t help. You can change your mind.' : ''}`;

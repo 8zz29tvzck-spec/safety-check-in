@@ -101,3 +101,5 @@ dialog h2{font-size:1.25rem}
 .rows.stack>div{display:block}
 .rows.stack dt{max-width:none;font-weight:600}
 .rows.stack dd{text-align:left}
+.code{font-size:1.5rem!important;font-weight:700;letter-spacing:.06em;font-variant-numeric:tabular-nums;user-select:all;-webkit-user-select:all}
+a.button{display:flex;align-items:center;justify-content:center;min-height:60px;padding:10px 16px;border-radius:14px;background:#B8400A;color:#FCFDFE;font-size:1.0625rem;font-weight:600;text-align:center}

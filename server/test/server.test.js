@@ -40,13 +40,13 @@ before(async () => {
   for (const q of (await readFile('schema.sql', 'utf8')).split(';').map(x => x.trim()).filter(Boolean)) await db.prepare(q).run();
   await db.prepare("INSERT INTO meta VALUES ('code', ?)").bind(hmac(`code:${CODE}`)).run(); await setNow(now);
 });
-after(async () => { await mf.dispose(); push.close(); });
+after(async () => { await mf.dispose(); push.close(); miaServer?.closeAllConnections(); miaServer?.close(); });
 const subscribe = () => call('/api/subscribe', { endpoint: `${origin}/phone`, keys: { p256dh: phone.getPublicKey('base64url'), auth: auth.toString('base64url') } });
 
-test('setup needs the right code, and locks after five wrong tries', async () => {
+test('setup needs the right code, and locks after too many wrong tries', async () => {
   const good = { code: 'test-code23', pin: PIN, name: 'Alex', time: '09:00', grace: '30', tz: 'Australia/Sydney' };
   assert.equal((await call('/api/status')).status, 401);
-  for (let i = 0; i < 5; i++) assert.equal((await call('/api/setup', { ...good, code: 'nope' })).status, 403);
+  for (let i = 0; i < 20; i++) assert.equal((await call('/api/setup', { ...good, code: 'nope' })).status, 403);
   assert.equal((await call('/api/setup', good)).status, 429);
   await setNow(now + 6 * MIN);
   const r = await call('/api/setup', good); assert.equal(r.status, 200, JSON.stringify(r.d));
@@ -72,7 +72,7 @@ test('the alert survives a restart', async () => {
 test('a contact link works for that contact and alert only', async () => {
   const h = link(got[0]); const keep = cookie; cookie = '';
   let r = await call('/api/contact', null, h); assert.deepEqual([r.d.live, r.d.you, r.d.name], [true, 'Kim', 'Alex']);
-  assert.equal((await call('/api/contact', null, { 'x-link': h['x-link'].replace(/^0/, '1') })).status, 404);
+  assert.equal((await call('/api/contact', null, { 'x-link': h['x-link'].replace(/^1\.0/, '1.1') })).status, 404);
   assert.equal((await call('/api/contact', null, { 'x-link': 'x' })).status, 404);
   got = []; r = await call('/api/contact', { action: 'handle' }, h); assert.equal(r.d.handling, 'you');
   cookie = keep; await cron(); assert.deepEqual(titles(), ['TEST, text to Jordan: Kim is handling it', 'Kim is handling it']);
@@ -136,7 +136,7 @@ test('a timer runs beside the usual check-ins, and its plan is shown only during
 });
 test('private details are encrypted, and a contact sees them only during an alert', async () => {
   const made = { addr: '14 Sample Street', med: 'Asthma', access: 'Key at unit 4', care: 'Biscuit the cat' }; await call('/api/details', { ...made, other: 'x' });
-  await call('/api/note', { text: 'Walking to the shops' }); const raw = await db.prepare("SELECT v FROM meta WHERE k = 'details'").first('v'); assert.doesNotMatch(raw, /Sample|Asthma|shops/);
+  await call('/api/note', { text: 'Walking to the shops' }); const raw = await db.prepare('SELECT details FROM people WHERE id = 1').first('details'); assert.doesNotMatch(raw, /Sample|Asthma|shops/);
   got = []; await act('sos'); const g = got[0]; let r = await call('/api/contact', null, link(g));
   for (const k in made) assert.equal(r.d[k], made[k]); assert.equal(r.d.note.text, 'Walking to the shops'); assert.ok(r.d.seen);
   const d = (await act('checkIn', { pin: PIN })).d; assert.equal(d.details.note, undefined); assert.equal(d.details.addr, made.addr);
@@ -154,4 +154,81 @@ test('schedule, method, contacts and PIN changes need the PIN', async () => {
   await act('method', { method: 'pin', pin: PIN }); assert.deepEqual((await act('postpone', { minutes: 60 })).d, { needsPin: true });
   assert.equal((await call('/api/pin', { pin: '0000', next: '7777' })).status, 403); assert.equal((await call('/api/pin', { pin: PIN, next: '7777' })).status, 200);
   assert.equal((await act('method', { method: 'tap', pin: PIN })).status, 403); assert.equal((await act('method', { method: 'tap', pin: '7777' })).status, 200);
+});
+
+// A second person, with their own phone and cookie.
+const maPhone = crypto.createECDH('prime256v1'); maPhone.generateKeys(); const maAuth = crypto.randomBytes(16);
+const as = async (c, f) => { const keep = cookie; cookie = c; try { return await f(); } finally { cookie = keep; } };
+let mia, inviteCode, miaGot = [], miaServer;
+test('an invitation has to be accepted, works once, and gives a new account of its own', async () => {
+  miaServer = http.createServer((q, s) => { const c = []; q.on('data', x => c.push(x)); q.on('end', () => { miaGot.push(JSON.parse(ece.decrypt(Buffer.concat(c), { version: 'aes128gcm', privateKey: maPhone, authSecret: maAuth.toString('base64url') }))); s.writeHead(201).end(); }); });
+  let d = (await call('/api/invite', { name: 'Mia' })).d; inviteCode = d.invited.code; assert.match(inviteCode, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/); assert.equal(d.invited.path, `/join#${inviteCode.replace('-', '')}`); assert.equal(d.invites[0].status, 'sent');
+  assert.equal((await call('/api/invite', { name: 'mia' })).status, 400); assert.equal((await call('/api/accept', { code: inviteCode })).status, 400);
+  assert.doesNotMatch(JSON.stringify((await db.prepare('SELECT * FROM invites').all()).results), new RegExp(inviteCode.replace('-', '')));
+  const person = { code: inviteCode, pin: '2468', name: 'Mia', tz: 'Australia/Perth' };
+  await as('', async () => {
+    assert.deepEqual((await call('/api/lookup', { code: inviteCode.toLowerCase() })).d, { kind: 'invite', from: 'Alex', name: 'Mia', agreed: false });
+    assert.equal((await call('/api/setup', person)).status, 400); assert.equal((await call('/api/answer', { code: inviteCode, yes: true })).status, 200);
+    const [a, b] = await Promise.all([call('/api/setup', person), call('/api/setup', person)]), ok = [a, b].filter(x => x.status === 200); assert.equal(ok.length, 1); mia = ok[0].h.get('set-cookie').split(';')[0];
+    assert.match(ok[0].d.code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/); assert.notEqual(ok[0].d.code, inviteCode);
+    assert.equal((await call('/api/setup', person)).status, 403); // the shared code no longer opens anything
+    assert.equal((await call('/api/setup', { code: ok[0].d.code, pin: '1111' })).status, 403); assert.equal((await call('/api/setup', { code: ok[0].d.code, pin: '2468' })).status, 200);
+  });
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM people').first('n')), 2);
+  d = await status(); assert.deepEqual(d.contacts.at(-1), { name: 'Mia', app: true, user: d.contacts.at(-1).user, ready: false }); assert.equal(d.invites.length, 0);
+});
+test('each person sees only their own things', async () => {
+  const d = await as(mia, status); assert.equal(d.main.phase, 'off'); assert.deepEqual(d.contacts, []); assert.deepEqual(d.details, {}); assert.equal(d.messages.length, 0); assert.equal(d.events.length, 0);
+  assert.equal(d.watching.length, 1); assert.equal(d.watching[0].name, 'Alex'); assert.equal(d.watching[0].alert, ''); assert.doesNotMatch(JSON.stringify(d), /Sample Street|Asthma|14 /);
+  assert.equal((await as(mia, () => act('sos'))).status, 409); assert.equal((await as(mia, () => act('checkIn'))).status, 409);
+});
+test('a real contact is alerted on their own phone only, and a quick test says TEST', async () => {
+  const d0 = await status(), list = [d0.contacts.at(-1), { name: 'Kim', app: true }]; await act('contacts', { list, pin: '7777' });
+  await new Promise(r => miaServer.listen(0, '127.0.0.1', r)); const real = origin;
+  // Only one test push host is allowed, so Mia's address is changed after it is saved.
+  await as(mia, () => call('/api/subscribe', { endpoint: `${real}/mia`, keys: { p256dh: maPhone.getPublicKey('base64url'), auth: maAuth.toString('base64url') } }));
+  await db.prepare('UPDATE subs SET endpoint = ? WHERE person = 2 OR person = ?').bind(`http://127.0.0.1:${miaServer.address().port}/mia`, d0.contacts.at(-1).user).run();
+  assert.equal((await status()).contacts[0].ready, true);
+  got = []; miaGot = []; await act('sos'); assert.deepEqual(miaGot.map(m => m.title), ['Alex needs help']); assert.deepEqual(got, []);
+  let d = await as(mia, status); assert.match(d.watching[0].alert, /^\/c#1\.0\./); const h = { 'x-link': d.watching[0].alert.split('#')[1] };
+  let r = await as('', () => call('/api/contact', null, h)); assert.deepEqual([r.d.live, r.d.you, r.d.pretend, r.d.test, r.d.addr], [true, 'Mia', false, false, '14 Sample Street']);
+  assert.equal((await as('', () => call('/api/contact', null, { 'x-link': h['x-link'].replace(/^1/, '2') }))).status, 404);
+  assert.equal((await as(mia, () => call('/api/leave', { id: 1 }))).status, 409);
+  assert.equal((await status()).messages.find(m => /^To Mia/.test(m.title)).link, '/');
+  await call('/api/contact', { action: 'handle' }, h); await cron(); assert.ok(got.some(m => m.title === 'Mia is handling it'));
+  miaGot = []; await act('checkIn', { pin: '7777' }); assert.deepEqual(miaGot.map(m => m.title), ['All clear']); assert.equal((await as(mia, status)).watching[0].alert, '');
+  miaGot = []; await act('quickTest'); await minutes(6); assert.equal(miaGot[0].title, 'TEST: Alex missed a check-in'); await act('checkIn', { pin: '7777' });
+});
+test('a contact can ask if someone is OK, once at a time, and it never starts an alert', async () => {
+  got = []; miaGot = []; assert.equal((await as(mia, () => call('/api/ask', { id: 1 }))).status, 200); assert.deepEqual(got.map(m => m.title), ['Mia asks if you are OK']);
+  assert.equal((await as(mia, () => call('/api/ask', { id: 1 }))).status, 409); assert.equal((await state()).phase, 'wait');
+  await act('checkIn'); assert.deepEqual(miaGot.map(m => m.title), ['Alex is OK']); await act('checkIn'); assert.equal(miaGot.length, 1);
+  await act('asks', { on: false }); assert.equal((await as(mia, () => call('/api/ask', { id: 1 }))).status, 409); await act('asks', { on: true });
+  assert.equal((await as(mia, () => call('/api/ask', { id: 99 }))).status, 409);
+});
+test('both people can look out for each other, with separate timers', async () => {
+  await as(mia, async () => { const r = await act('begin', { time: '07:00', grace: 15 }); assert.equal(r.d.main.phase, 'wait'); assert.equal((await act('sos')).status, 409); const c = (await call('/api/invite', { name: 'Al' })).d.invited.code; inviteCode = c; });
+  assert.equal((await call('/api/accept', { code: inviteCode })).status, 200); assert.equal((await status()).watching[0].name, 'Mia');
+  await act('pause', { hours: 72, pin: '7777' }); got = []; miaGot = []; const due = (await as(mia, status)).main.due; await setNow(due - 11 * MIN); await minutes(28);
+  assert.deepEqual(miaGot.map(m => m.title).slice(0, 3), ['Check-in due soon', 'Are you OK?', 'Last warning']); assert.ok(got.some(m => m.title === 'Mia missed a check-in'));
+  await as(mia, () => act('checkIn', { pin: '2468' })); assert.ok(got.some(m => m.title === 'All clear'));
+});
+test('one person\'s broken record does not stop another person\'s alert', async () => {
+  const keep = await db.prepare('SELECT state FROM people WHERE id = 1').first('state'); await db.prepare("UPDATE people SET state = '{', next_at = 1 WHERE id = 1").run();
+  miaGot = []; const id = (await db.prepare('SELECT MAX(id) id FROM people').first('id')); await db.prepare('UPDATE people SET next_at = next_at WHERE id = ?').bind(id).run();
+  const st = JSON.parse(await db.prepare('SELECT state FROM people WHERE id = ?').bind(id).first('state')); await setNow(st.next); await cron(); assert.deepEqual(miaGot.map(m => m.title), ['Check-in due soon']);
+  await db.prepare('UPDATE people SET state = ?, next_at = NULL WHERE id = 1').bind(keep).run(); await as(mia, () => act('checkIn')); await act('checkIn');
+});
+test('a contact can stop, a person can delete everything, and a new sign-in code replaces the old one', async () => {
+  got = []; const r = await call('/api/newCode', { pin: '7777' }); assert.match(r.d.code, /-/);
+  await as('', async () => { assert.equal((await call('/api/setup', { code: CODE, pin: '7777' })).status, 403); assert.equal((await call('/api/setup', { code: r.d.code, pin: '7777' })).status, 200); });
+  assert.equal((await as(mia, () => call('/api/leave', { id: 1 }))).status, 200); await cron(); assert.ok(got.some(m => m.title === 'Mia is no longer your contact'));
+  assert.deepEqual(await as(mia, async () => (await call('/api/erase', {})).d), { needsPin: true }); assert.equal((await as(mia, () => call('/api/erase', { pin: '2468' }))).d.setup, true);
+  assert.equal((await as(mia, () => call('/api/status'))).status, 401); assert.equal((await status()).watching.length, 0);
+  for (const t of ['devices', 'subs', 'events', 'outbox']) assert.equal(await db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE person != 1`).first('n'), 0, t);
+  miaServer.close();
+});
+test('with no contacts, the app keeps reminding the person instead of failing', async () => {
+  await act('contacts', { list: [], pin: '7777' }); got = []; const { due } = await state(); await setNow(due - 11 * MIN); await minutes(11 + 30 + 62); assert.equal(titles().filter(t => t === 'Still waiting for you').length, 2);
+  assert.equal((await act('sos')).status, 409); assert.equal((await act('checkIn')).d.main.phase, 'wait');
 });
