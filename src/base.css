@@ -1,4 +1,4 @@
-body{margin:0;background:#1F3F63}
+body{margin:0;background:#1F3F63;overflow-wrap:anywhere}
 h1,h2,p{text-wrap:pretty}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #14263B;outline-offset:2px;box-shadow:0 0 0 8px #fff}
 h2:focus{outline:none}
