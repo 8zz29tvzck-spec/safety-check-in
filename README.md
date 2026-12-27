@@ -1,6 +1,6 @@
 # Safety check-in prototype
 
-A clickable prototype of a safety check-in app. It is a demonstration only: it sends no messages, calls nobody and uploads no files. Everything you enter stays in the browser tab and is lost when you reload. All people and details are made up.
+A clickable prototype of a safety check-in app. It is a demonstration only: it sends no messages, calls nobody and uploads no files. Everything you enter stays in your browser until you press **Start again and clear everything**. All people and details are made up.
 
 ## Host it on GitHub Pages
 
