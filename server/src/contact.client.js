@@ -1,39 +1,53 @@
 const $ = id => document.getElementById(id), show = (el, yes) => { el.hidden = !yes; };
-let busy = false;
-async function api(action) {
+let busy = false, last = '';
+async function api(body) {
   let res;
   const headers = { 'x-link': location.hash.slice(1) };
-  try { res = await fetch('/api/contact', action ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ action }) } : { headers }); }
+  try { res = await fetch('/api/contact', body ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers }); }
   catch { throw new Error('No connection. Nothing was changed. Try again.'); }
   const out = await res.json().catch(() => ({ error: 'The server had a problem. Try again.' }));
   if (out.error) throw new Error(out.error);
   return out;
 }
+const ago = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 2 ? 'just now' : m < 90 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`; };
+function row(name, value) { const div = document.createElement('div'), a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = name; b.textContent = value; div.append(a, b); return div; }
 function draw(d) {
+  const { now, ...rest } = d, key = JSON.stringify(rest) + Math.floor(now / 60000);
+  if (key === last) return;
+  last = key;
   show($('loading'), false); show($('page'), true);
+  const when = ms => new Intl.DateTimeFormat('en-AU', { timeZone: d.zone, weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(ms).replace(/\u202f/g, ' ');
   const mine = d.handling === 'you', other = d.handling && !mine;
-  $('title').textContent = !d.live ? 'This alert has ended' : mine ? 'You are handling this' : other ? `${d.handling} is handling this` : d.sos ? `${d.name} asked for help` : `${d.name} missed a check-in`;
-  $('detail').textContent = !d.live ? (d.canUndo ? `You confirmed ${d.name} is safe. You can undo this for 30 minutes.` : 'There is nothing more to do.')
-    : mine ? 'We will ask you for an update in a while.' : other ? 'You can still confirm if you know they are safe.' : `${d.you}, ${d.sos ? `they asked at ${d.due}` : `it was due at ${d.due}`} (${d.zone.split('/').pop().replace(/_/g, ' ')} time).${d.cant ? ' You said you can\'t help. You can change your mind.' : ''}`;
-  $('now').classList.toggle('warn', d.live && !mine);
+  show($('tag'), d.live && !d.handling);
+  $('title').textContent = !d.live ? (d.pausedUntil ? `${d.name} has paused check-ins` : 'This alert has ended') : mine ? 'You are handling this' : other ? `${d.handling} is handling this` : d.sos ? `${d.name} asked for help` : d.timer ? `${d.name} didn't end a timer` : `${d.name} missed a check-in`;
+  $('detail').textContent = !d.live ? (d.canUndo ? `You confirmed ${d.name} is safe. You can undo this for 30 minutes.` : d.pausedUntil ? `There will be no alerts until ${when(d.pausedUntil)}.` : 'There is nothing more to do.')
+    : mine ? 'We will ask you for an update in a while.' : other ? 'You can still confirm if you know they are safe.' : `${d.you}, we tried ${d.name} and got no answer.${d.cant ? ' You said you can\'t help. You can change your mind.' : ''}`;
+  if (d.live && d.sos && !d.handling && !d.cant) $('detail').textContent = `${d.you}, they asked for help ${ago(now - d.dueAt)}.`;
   document.querySelectorAll('.who').forEach(e => { e.textContent = d.name; });
   $('handle').textContent = mine ? 'Still trying to reach them' : 'I\'m handling it';
-  $('safe').textContent = `${d.name} is safe`; $('safeTitle').textContent = `Is ${d.name} safe?`;
-  show($('live'), d.live); show($('handle'), !other); show($('cant'), !other && !d.cant); show($('undo'), d.canUndo);
+  $('safe').textContent = `${d.name} is safe`; $('safeTitle').textContent = `Have you seen or spoken to ${d.name}?`;
+  show($('live'), d.live); show($('handle'), !other); show($('cant'), !other && !d.cant); show($('undo'), d.canUndo); show($('mine'), mine);
+  if (!d.live) return;
+  show($('noteBox'), !!(d.plan || d.note));
+  $('noteHead').textContent = d.plan ? `${d.name}'s plan` : d.note ? `${d.name}'s note, ${when(d.note.at)}` : ''; $('note').textContent = d.plan ? [d.plan, d.more].filter(Boolean).join('. ') : d.note?.text || '';
+  const facts = [[d.sos ? 'Asked for help' : d.timer ? 'Timer ended' : 'Missed', `${when(d.dueAt)}, ${ago(now - d.dueAt)}`], ['Last check-in', d.last ? when(d.last) : 'None yet'], ['App last opened', d.seen ? when(d.seen) : ''], ['Address', d.addr], ['Medical notes', d.med], ['Getting in', d.access], ['Needs care', d.care]].filter(f => f[1]);
+  $('facts').replaceChildren(...facts.map(f => row(...f)));
+  $('updates').replaceChildren(...d.updates.map(t => { const b = document.createElement('button'); b.type = 'button'; b.className = 'card'; b.textContent = t; b.onclick = () => act({ action: 'news', news: t }, `Sent: ${t}.`); return b; }));
+  const n = d.name; $('script').textContent = `I'm worried about ${n}. ${d.sos ? `${n} used a safety app to ask for help ${ago(now - d.dueAt)}.` : `${n} ${d.timer ? 'did not end a safety timer' : 'missed a safety check-in'} due ${ago(now - d.dueAt)} and isn't answering.`}${d.last ? ` The last check-in was ${when(d.last)}.` : ''}${d.addr ? ` The address is ${d.addr}.` : ''}${d.med ? ` Medical notes: ${d.med}.` : ''}${d.plan ? ` The plan was: ${d.plan}.` : ''}`;
 }
-async function act(action) {
+async function act(body, said = '') {
   if (busy) return;
-  busy = true; $('problem').textContent = '';
-  try { draw(await api(action)); $('title').focus(); scrollTo(0, 0); }
-  catch (e) { $('problem').textContent = e.message; } finally { busy = false; }
+  busy = true; $('problem').textContent = ''; $('said').textContent = '';
+  try { draw(await api(body)); $('said').textContent = said; $('title').focus({ preventScroll: true }); scrollTo(0, 0); }
+  catch (e) { $('problem').textContent = e.message; scrollTo(0, 0); } finally { busy = false; }
 }
-for (const id of ['handle', 'cant', 'undo']) $(id).onclick = () => act(id);
+for (const id of ['handle', 'cant', 'undo']) $(id).onclick = () => act({ action: id });
 $('safe').onclick = () => $('safeBox').showModal();
 $('safeNo').onclick = () => $('safeBox').close();
-$('safeYes').onclick = () => { $('safeBox').close(); act('safe'); };
+$('safeYes').onclick = () => { $('safeBox').close(); act({ action: 'safe' }); };
 const refresh = () => { if (!busy && !document.hidden) api().then(d => { if (!busy) draw(d); }, e => { if ($('page').hidden) $('loading').textContent = e.message; }); };
 document.addEventListener('visibilitychange', refresh);
-addEventListener('hashchange', refresh);
+addEventListener('hashchange', () => { last = ''; refresh(); });
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.open) location.href = e.data.open; });
 setInterval(refresh, 10000);
 refresh();

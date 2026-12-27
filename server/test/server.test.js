@@ -20,7 +20,7 @@ const call = async (path, body, h = {}) => { const r = await mf.dispatchFetch(O 
 const setNow = async t => { now = t; await db.prepare("INSERT INTO meta VALUES ('test_now', ?1) ON CONFLICT (k) DO UPDATE SET v = ?1").bind(String(t)).run(); };
 const cron = async (n = 1) => { const w = await mf.getWorker(); await Promise.all(Array.from({ length: n }, () => w.scheduled({ cron: '* * * * *' }))); };
 const minutes = async (n, copies = 1) => { for (let i = 0; i < n; i++) { await setNow(now + MIN); await cron(copies); } };
-const titles = () => got.map(g => g.title), state = async () => (await call('/api/status')).d.state;
+const titles = () => got.map(g => g.title), state = async () => (await call('/api/status')).d.main;
 const act = (action, extra) => call('/api/act', { action, ...extra });
 const link = g => ({ 'x-link': g.link.split('#')[1] });
 
@@ -75,13 +75,13 @@ test('a contact link works for that contact and alert only', async () => {
   assert.equal((await call('/api/contact', null, { 'x-link': h['x-link'].replace(/^0/, '1') })).status, 404);
   assert.equal((await call('/api/contact', null, { 'x-link': 'x' })).status, 404);
   got = []; r = await call('/api/contact', { action: 'handle' }, h); assert.equal(r.d.handling, 'you');
-  cookie = keep; await cron(); assert.deepEqual(titles(), ['TEST, text to Jordan: Kim is handling it']);
+  cookie = keep; await cron(); assert.deepEqual(titles(), ['TEST, text to Jordan: Kim is handling it', 'Kim is handling it']);
 });
 test('checking in during an alert needs the PIN, then everyone is told', async () => {
   const h = got[0]; got = [];
   assert.deepEqual((await act('checkIn')).d, { needsPin: true }); assert.equal((await act('checkIn', { pin: '0000' })).status, 403);
   assert.equal((await state()).phase, 'handling');
-  assert.equal((await act('checkIn', { pin: PIN })).d.state.phase, 'wait');
+  assert.equal((await act('checkIn', { pin: PIN })).d.main.phase, 'wait');
   assert.deepEqual(titles(), ['TEST, app message to Kim: All clear', 'TEST, text to Jordan: All clear']);
   assert.equal((await call('/api/contact', null, link(h))).d.live, false);
   assert.equal((await call('/api/contact', { action: 'safe' }, link(h))).status, 409);
@@ -103,7 +103,7 @@ test('"safe" can be undone from the same link', async () => {
   const kim = link(got.find(g => /to Kim/.test(g.title))); 
   let r = await call('/api/contact', { action: 'safe' }, kim); assert.deepEqual([r.d.live, r.d.canUndo], [false, true]);
   r = await call('/api/contact', { action: 'undo' }, kim); assert.deepEqual([r.d.live, r.d.handling], [true, 'you']);
-  assert.equal((await act('checkIn', { pin: PIN })).d.state.phase, 'wait');
+  assert.equal((await act('checkIn', { pin: PIN })).d.main.phase, 'wait');
 });
 test('two actions at once cannot both win', async () => {
   const r = await Promise.all([act('sos'), act('sos'), act('sos')]); assert.equal(r.filter(x => x.status === 200).length, 1);
@@ -113,5 +113,45 @@ test('two actions at once cannot both win', async () => {
 test('the same code and PIN sign a reinstalled app back in', async () => {
   const old = cookie; cookie = ''; const base = { code: CODE, name: 'x', time: '10:00', grace: '15', tz: 'UTC' };
   assert.equal((await call('/api/setup', { ...base, pin: '9999' })).status, 403);
-  const r = await call('/api/setup', { ...base, pin: PIN }); assert.equal(r.status, 200); cookie = r.h.get('set-cookie').split(';')[0]; assert.equal((await state()).time, '09:00'); assert.notEqual(old, cookie);
+  const r = await call('/api/setup', { ...base, pin: PIN }); assert.equal(r.status, 200); cookie = r.h.get('set-cookie').split(';')[0]; assert.equal((await call('/api/status')).d.plan.time, '09:00'); assert.notEqual(old, cookie);
+});
+
+const status = async () => (await call('/api/status')).d;
+test('a timer runs beside the usual check-ins, and its plan is shown only during its alert', async () => {
+  got = []; const due = (await state()).due;
+  await act('startTimer', { minutes: 30, plan: 'River track', more: 'Blue car', keep: true });
+  let d = await status(); assert.equal(d.timer.plan, 'River track'); assert.equal(d.main.due, due); assert.deepEqual(d.details.saved, [{ name: 'River track', more: 'Blue car', minutes: 30 }]);
+  assert.equal((await act('startTimer', { minutes: 30 })).status, 409); assert.equal((await act('quickTest')).status, 409);
+  await minutes(20); assert.deepEqual(titles(), ['Your timer ends soon']);
+  await act('addTime'); await minutes(12); assert.equal(titles().length, 1);
+  await minutes(59); d = await status(); assert.equal(d.timer.live, true); assert.equal(d.main.due, due); assert.deepEqual(d.timer.told, [{ name: 'Kim', state: 'told' }]);
+  const g = got.find(x => /Kim: Alex didn't end a timer/.test(x.title)), keep = cookie; cookie = '';
+  let r = await call('/api/contact', null, link(g)); assert.deepEqual([r.d.live, r.d.plan, r.d.more], [true, 'River track', 'Blue car']);
+  got = []; await call('/api/contact', { action: 'handle' }, link(g)); r = await call('/api/contact', { action: 'news', news: 'On my way' }, link(g)); assert.equal(r.status, 200);
+  assert.equal((await call('/api/contact', { action: 'news', news: 'anything' }, link(g))).status, 409);
+  await call('/api/contact', { action: 'safe' }, link(g)); r = await call('/api/contact', { action: 'undo' }, link(g)); assert.equal(r.d.handling, 'you'); assert.equal(r.d.plan, 'River track');
+  cookie = keep; await cron(); assert.ok(titles().includes('Kim: On my way')); assert.ok(titles().includes('Kim said you are safe'));
+  assert.deepEqual((await act('checkIn')).d, { needsPin: true }); d = (await act('checkIn', { pin: PIN })).d; assert.equal(d.timer, null); assert.equal(d.main.due, due);
+  r = await call('/api/contact', null, link(g)); assert.equal(r.d.live, false); assert.equal(r.d.plan, undefined);
+});
+test('private details are encrypted, and a contact sees them only during an alert', async () => {
+  const made = { addr: '14 Sample Street', med: 'Asthma', access: 'Key at unit 4', care: 'Biscuit the cat' }; await call('/api/details', { ...made, other: 'x' });
+  await call('/api/note', { text: 'Walking to the shops' }); const raw = await db.prepare("SELECT v FROM meta WHERE k = 'details'").first('v'); assert.doesNotMatch(raw, /Sample|Asthma|shops/);
+  got = []; await act('sos'); const g = got[0]; let r = await call('/api/contact', null, link(g));
+  for (const k in made) assert.equal(r.d[k], made[k]); assert.equal(r.d.note.text, 'Walking to the shops'); assert.ok(r.d.seen);
+  const d = (await act('checkIn', { pin: PIN })).d; assert.equal(d.details.note, undefined); assert.equal(d.details.addr, made.addr);
+  r = await call('/api/contact', null, link(g)); assert.equal(r.d.addr, undefined);
+});
+test('schedule, method, contacts and PIN changes need the PIN', async () => {
+  for (const [a, b] of [['settings', { time: '08:00', grace: 15 }], ['contacts', { list: [{ name: 'Ann' }] }], ['method', { method: 'pin' }], ['pause', { hours: 4 }]]) assert.deepEqual((await act(a, b)).d, { needsPin: true });
+  let d = (await act('settings', { time: '08:00', grace: 15, days: [1, 2, 3, 4, 5], pin: PIN })).d; assert.deepEqual(d.plan.days, [1, 2, 3, 4, 5]);
+  d = (await act('settings', { time: '08:00', grace: 15, every: 4, quiet: ['22:00', '07:00'], pin: PIN })).d; assert.equal(d.plan.every, 4);
+  assert.equal((await act('settings', { time: '08:00', grace: 15, every: 4, quiet: ['00:00', '23:59'], pin: PIN })).status, 409);
+  assert.equal((await act('contacts', { list: [{ name: 'Ann' }, { name: 'ann' }], pin: PIN })).status, 409);
+  d = (await act('contacts', { list: [{ name: 'Ann', app: true }, { name: 'Bo' }, { name: 'Cy' }], pin: PIN })).d; assert.equal(d.contacts.length, 3);
+  got = []; await act('pause', { hours: 4, tell: true, pin: PIN }); assert.equal(titles().filter(t => /paused check-ins/.test(t)).length, 3);
+  const r = await call('/api/contact', null, link(got[0])); assert.ok(r.d.pausedUntil); await act('resume');
+  await act('method', { method: 'pin', pin: PIN }); assert.deepEqual((await act('postpone', { minutes: 60 })).d, { needsPin: true });
+  assert.equal((await call('/api/pin', { pin: '0000', next: '7777' })).status, 403); assert.equal((await call('/api/pin', { pin: PIN, next: '7777' })).status, 200);
+  assert.equal((await act('method', { method: 'tap', pin: PIN })).status, 403); assert.equal((await act('method', { method: 'tap', pin: '7777' })).status, 200);
 });

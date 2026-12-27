@@ -1,32 +1,5 @@
 <!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1F3F63"><link rel="stylesheet" href="/style.css"><title>Check-in private test</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="https://8zz29tvzck-spec.github.io/safety-check-in/icons/180.png"><meta name="apple-mobile-web-app-title" content="Check-in test"><script type="module" src="/app.js"></script></head>
-<body><header><p>Check-in private test</p></header>
-<main>
-<p id="loading">Loading</p>
-<div id="install" hidden><h1>Add this to your Home Screen</h1><p>iPhone only allows notifications for apps on the Home Screen.</p><ol><li>Tap the Share button in Safari.</li><li>Choose Add to Home Screen, then Add.</li><li>Open Check-in test from your Home Screen.</li></ol><p class="quiet">Enter your setup code there, not here.</p></div>
-<div id="setup" hidden><h1>Set up your test</h1><p>Every message comes to this phone only, as a notification, including the ones your contacts would get. Your pretend contacts are Kim, who has the app, and Jordan, who only gets texts.</p>
-<form id="setupForm"><label>Setup code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
-<label>Your first name<input name="name" autocomplete="given-name" maxlength="30" required></label>
-<label>Check in every day by<input name="time" type="time" value="09:00" required></label>
-<label>Time to respond after a missed check-in<select name="grace"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">1 hour</option></select></label>
-<label>PIN<span>4 to 6 digits. You need it to check in during an alert, and to pause.</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" autocomplete="off" required></label>
-<p class="error" role="alert"></p><button class="main">Set up</button></form></div>
-<div id="home" hidden>
-<div id="push" class="note" hidden><p id="pushText"></p><button id="pushOn" class="main">Turn on notifications</button></div>
-<div id="stale" class="note" hidden><p>The server has not checked the timer for a few minutes. Do not rely on this test until this message goes.</p></div>
-<section id="now" class="now"><h1 id="title" tabindex="-1"></h1><p id="detail"></p></section>
-<p id="said" role="status" class="small"></p><p id="problem" role="alert" class="error"></p>
-<button id="ok" class="main big">I'm OK</button>
-<button id="resume" hidden>Resume check-ins</button>
-<button id="ownText" class="ownText" hidden>Also text from this phone</button>
-<button id="help" class="alarm">Test Get help now</button>
-<p class="quiet small">This is a test. It never contacts emergency services. In real danger call 000.</p>
-<h2>Try it</h2><p>The quick test runs a missed check-in in about seven minutes. Lock your phone and leave the messages unopened to see every step. Kim gets a text only if the app message isn't opened.</p><button id="quick">Start a quick test</button>
-<h2>Messages</h2><ul id="messages" class="log"></ul>
-<h2>Settings</h2>
-<details><summary>Change time or response time</summary><form id="settings"><label>Check in every day by<input name="time" type="time" required></label><label>Time to respond<select name="grace"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label><button>Save changes</button></form></details>
-<details><summary>Pause check-ins</summary><form id="pause"><label>Pause for<select name="hours"><option value="24">1 day</option><option value="48">2 days</option><option value="168">1 week</option></select></label><button>Pause</button></form></details>
-<details><summary>History</summary><ul id="events" class="log"></ul></details>
-</div>
-<dialog id="pinBox" aria-labelledby="pinTitle"><form id="pinForm"><h2 id="pinTitle">Enter your PIN</h2><label>PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label><p class="error" role="alert"></p><button class="main">Continue</button><button type="button" id="pinNo">Cancel</button></form></dialog>
-<dialog id="helpBox" aria-labelledby="helpTitle"><h2 id="helpTitle">Test Get help now?</h2><p>Your first pretend contact's message comes to this phone straight away.</p><button id="helpYes" class="main">Send the test</button><p>With no data, you can text a contact from your own phone. It opens Messages, and nothing goes until you tap Send.</p><button class="ownText">Text from this phone</button><button id="helpNo">Cancel</button></dialog>
-</main></body></html>
+<body><header><p>Private test <span>Every message comes only to you</span></p></header>
+<main><p id="said" role="status" class="flash"></p><p id="problem" role="alert" class="flash error"></p><div id="screen"><p>Loading</p></div></main>
+<dialog id="pinBox" aria-labelledby="pinTitle"><form id="pinForm"><h2 id="pinTitle">Enter your PIN</h2><label>PIN<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label><button class="main">Continue</button><button type="button" id="pinNo">Cancel</button></form></dialog>
+</body></html>

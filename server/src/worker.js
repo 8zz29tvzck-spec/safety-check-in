@@ -1,4 +1,5 @@
-import { actions, advance, clockText, isLive, nextAt, nextDue, open, unopened } from './rules.js';
+import { TIMING, UPDATES, actions as rules, clockText, isLive, nextDue, open, unopened } from './rules.js';
+import { actions, advanceAll, anyLive, nextStep, onRun, running, trackOf } from './tracks.js';
 import { allowedEndpoint, b64, encrypt, publicKey, signToken } from './push.js';
 import app from './app.html';
 import contact from './contact.html';
@@ -35,6 +36,21 @@ async function checkSecret(env, name, given, now) {
   throw new Problem(name === 'pin' ? 'That PIN is not right.' : 'That setup code is not right.', 403);
 }
 
+// Emergency details, notes and trip plans are encrypted before they are saved.
+const LIMITS = { addr: 160, med: 300, access: 200, care: 300 };
+const vault = async env => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`details:${env.APP_SECRET}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function readDetails(env) {
+  const saved = JSON.parse(await getMeta(env, 'details') || 'null');
+  if (!saved) return {};
+  const raw = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw(saved.iv) }, await vault(env), raw(saved.data))));
+}
+async function changeDetails(env, step) {
+  const d = await readDetails(env), iv = crypto.getRandomValues(new Uint8Array(12));
+  step(d);
+  await setMeta(env, 'details', JSON.stringify({ iv: b64(iv), data: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await vault(env), new TextEncoder().encode(JSON.stringify(d)))) }));
+}
+
 async function load(env) {
   const row = await env.DB.prepare('SELECT data, version FROM state WHERE id = 1').first();
   return row && { state: JSON.parse(row.data), version: row.version };
@@ -49,11 +65,11 @@ async function linkFor(env, m) {
 // Saves the new state and its messages together, and only if nobody else changed the state first.
 async function save(env, before, s, out, now) {
   const writer = crypto.randomUUID(), guard = 'WHERE EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)', work = [];
-  work.push(env.DB.prepare('UPDATE state SET data = ?, version = version + 1, writer = ?, next_at = ? WHERE id = 1 AND version = ?').bind(JSON.stringify(s), writer, nextAt(s), before.version));
-  if (out.cancel) work.push(env.DB.prepare(`UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' ${out.cancel === 'all' ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)`).bind(writer));
+  work.push(env.DB.prepare('UPDATE state SET data = ?, version = version + 1, writer = ?, next_at = ? WHERE id = 1 AND version = ?').bind(JSON.stringify(s), writer, nextStep(s), before.version));
+  for (const c of [].concat(out.cancel || [])) work.push(env.DB.prepare(`UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' AND run = ? ${c.all ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND EXISTS (SELECT 1 FROM state WHERE id = 1 AND writer = ?)`).bind(c.run, writer));
   for (const m of out.messages || []) {
     const title = m.to === 'contact' ? `TEST, ${m.by === 'app' ? 'app message' : 'text'} to ${s.contacts[m.contact].name}: ${m.title}` : m.title;
-    work.push(env.DB.prepare(`INSERT OR IGNORE INTO outbox (id, kind, title, body, link, created, next_try) SELECT ?, ?, ?, ?, ?, ?, ? ${guard}`).bind(m.id, m.kind, title, m.body, await linkFor(env, m), now, now, writer));
+    work.push(env.DB.prepare(`INSERT OR IGNORE INTO outbox (id, run, kind, title, body, link, created, next_try) SELECT ?, ?, ?, ?, ?, ?, ?, ? ${guard}`).bind(m.id, m.run, m.kind, title, m.body, await linkFor(env, m), now, now, writer));
   }
   for (const e of out.events || []) work.push(env.DB.prepare(`INSERT INTO events (at, text) SELECT ?, ? ${guard}`).bind(now, e, writer));
   const done = await env.DB.batch(work);
@@ -74,7 +90,7 @@ async function change(env, now, step) {
 
 async function tick(env, now) {
   const due = await env.DB.prepare('SELECT 1 AS yes FROM state WHERE id = 1 AND next_at <= ?').bind(now).first();
-  if (due) await change(env, now, s => nextAt(s) <= now ? advance(s, now) : null);
+  if (due) await change(env, now, s => nextStep(s) <= now ? advanceAll(s, now) : null);
   await flush(env, now);
 }
 
@@ -121,18 +137,37 @@ async function signedIn(env, req) {
   return !!t && !!await env.DB.prepare('SELECT 1 AS yes FROM devices WHERE token_hash = ?').bind(await seal(env, `device:${t}`)).first();
 }
 
+const SHOWN = ['phase', 'due', 'base', 'alertAt', 'pausedUntil', 'quick', 'sos', 'next'];
+function showTrack(s, t) {
+  const live = isLive(t);
+  return {
+    ...Object.fromEntries(SHOWN.map(k => [k, t[k]])), live, moved: !!t.base && t.base !== t.due, first: s.contacts[0].name,
+    told: live ? t.told.map(i => ({ name: s.contacts[i].name, state: t.handler === i ? 'handling' : t.cant.includes(i) ? 'cant' : t.opened.includes(i) ? 'opened' : 'told' })) : [],
+    handler: live && t.handler >= 0 ? s.contacts[t.handler].name : ''
+  };
+}
 async function view(env, now) {
-  const [row, last, events, msgs, subs] = await Promise.all([
+  const [row, last, events, msgs, subs, details] = await Promise.all([
     load(env), getMeta(env, 'last_run'),
-    env.DB.prepare('SELECT at, text FROM events ORDER BY id DESC LIMIT 30').all(),
-    env.DB.prepare("SELECT title, body, link, status, tries, error, created, sent_at FROM outbox WHERE status != 'cancelled' ORDER BY id DESC LIMIT 20").all(),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM subs').first('n')
+    env.DB.prepare('SELECT at, text FROM events ORDER BY id DESC LIMIT 60').all(),
+    env.DB.prepare("SELECT title, body, link, status, tries, error, created, sent_at FROM outbox WHERE status != 'cancelled' ORDER BY id DESC LIMIT 40").all(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM subs').first('n'), readDetails(env)
   ]);
-  const { undo, contacts, ...s } = row.state;
-  return { now, lastRun: +last || 0, phones: subs, state: { ...s, live: isLive(s), first: contacts[0].name, contact: s.turn >= 0 ? contacts[s.turn].name : '', nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil) : s.due }, contacts, events: events.results, messages: msgs.results };
+  const s = row.state, { plan, more, ...mine } = details, timing = TIMING.normal;
+  return {
+    now, lastRun: +last || 0, phones: subs, name: s.name, tz: s.tz, last: s.last || 0, contacts: s.contacts,
+    plan: { time: s.time, grace: s.grace, every: s.every || 0, days: s.days || null, quiet: s.quiet || null, method: s.method || 'tap' },
+    timing: { remindBefore: timing.remindBefore, lastWarningBefore: timing.lastWarningBefore, textAfter: timing.textAfter, nextContactAfter: timing.nextContactAfter },
+    main: { ...showTrack(s, s), nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil, s) : s.due },
+    timer: running(s) ? { ...showTrack(s, s.side), plan: plan || '', more: more || '' } : null,
+    details: mine, events: events.results, messages: msgs.results
+  };
 }
 
-const clean = (v, fallback) => (String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 30) || fallback);
+const words = (v, max) => String(v || '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, max);
+const clean = (v, fallback) => words(v, 30) || fallback;
+// These can reduce protection, so they always need the PIN.
+const ALWAYS_PIN = ['pause', 'settings', 'contacts', 'method'], METHOD_PIN = ['checkIn', 'endTimer', 'addTime', 'postpone'];
 const post = {
   async setup(env, req, b, now) {
     await checkSecret(env, 'code', String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), now);
@@ -141,7 +176,7 @@ const post = {
     else {
       try { new Intl.DateTimeFormat('en-AU', { timeZone: b.tz }); if (!b.tz) throw 0; } catch { throw new Problem('Your time zone was not recognised.'); }
       const s = { name: clean(b.name, 'You'), tz: b.tz, time: '09:00', grace: 30, contacts: [{ name: 'Kim', app: true }, { name: 'Jordan' }], phase: 'wait' };
-      const out = actions.settings(s, now, b);
+      const out = rules.settings(s, now, { time: b.time, grace: b.grace });
       if (out.error) throw new Problem(out.error);
       await setMeta(env, 'pin', await seal(env, `pin:${b.pin}`));
       await env.DB.batch([
@@ -160,11 +195,28 @@ const post = {
   },
   async act(env, req, b, now) {
     const name = b.action;
-    if (!['checkIn', 'quickTest', 'sos', 'pause', 'resume', 'settings'].includes(name)) throw new Problem('Unknown action.');
-    const row = await load(env), needsPin = name === 'pause' || name === 'settings' || (name === 'checkIn' && isLive(row.state));
+    if (!['quickTest', 'sos', 'resume', 'startTimer', ...ALWAYS_PIN, ...METHOD_PIN].includes(name)) throw new Problem('Unknown action.');
+    const asks = s => ALWAYS_PIN.includes(name) || (METHOD_PIN.includes(name) && (s.method === 'pin' || anyLive(s))), needsPin = asks((await load(env)).state);
     if (needsPin && !b.pin) return json({ needsPin: true });
     if (needsPin) await checkSecret(env, 'pin', String(b.pin), now);
-    await change(env, now, s => name === 'checkIn' && isLive(s) && !needsPin ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' } : actions[name](s, now, b));
+    let before;
+    const plan = name === 'startTimer' && words(b.plan, 200), more = name === 'startTimer' && words(b.more, 300);
+    if (name === 'startTimer' && !running((await load(env)).state)) await changeDetails(env, d => { d.plan = plan; d.more = more; });
+    await change(env, now, s => { before = s.run; return asks(s) && !needsPin ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' } : actions[name](s, now, b); });
+    const s = (await load(env)).state;
+    if (name === 'startTimer' && b.keep && plan) await changeDetails(env, d => { d.saved = [{ name: plan, more, minutes: +b.minutes }, ...(d.saved || []).filter(x => x.name !== plan)].slice(0, 5); });
+    // A note lasts until the next check-in, and a trip plan until its timer is over.
+    const d = await readDetails(env);
+    if ((name === 'checkIn' && s.run !== before && d.note) || (!s.side && d.plan !== undefined)) await changeDetails(env, x => { if (name === 'checkIn' && s.run !== before) delete x.note; if (!s.side) { delete x.plan; delete x.more; } });
+  },
+  async details(env, req, b) { await changeDetails(env, d => { for (const k in LIMITS) d[k] = words(b[k], LIMITS[k]); }); },
+  async note(env, req, b, now) { const text = words(b.text, 300); await changeDetails(env, d => { if (text) d.note = { text, at: now }; else delete d.note; }); },
+  async forgetTimer(env, req, b) { await changeDetails(env, d => { d.saved = (d.saved || []).filter(x => x.name !== b.name); }); },
+  async pin(env, req, b, now) {
+    if (!/^\d{4,6}$/.test(b.next || '')) throw new Problem('Choose a new PIN of 4 to 6 digits.');
+    await checkSecret(env, 'pin', String(b.pin || ''), now);
+    await setMeta(env, 'pin', await seal(env, `pin:${b.next}`));
+    await env.DB.prepare('INSERT INTO events (at, text) VALUES (?, ?)').bind(now, 'PIN changed').run();
   }
 };
 
@@ -172,11 +224,20 @@ const post = {
 async function contactView(env, req, b, now) {
   const [i, run, sig] = String(req.headers.get('x-link') || '').split('.');
   if (!sig || !same(sig, await seal(env, `contact:${i}.${run}`))) throw new Problem('This link is not right. Open it again from the message.', 404);
-  const at = +i, mine = s => s.run === +run;
-  if (b) await change(env, now, s => mine(s) || (b.action === 'undo' && s.undo?.state.run === +run) ? actions.contact(s, now, { i: at, action: b.action }) : { error: 'This alert has ended.' });
-  else await change(env, now, s => mine(s) && isLive(s) && s.told.includes(at) && unopened(s, at) ? open(s, at) : null);
-  const s = (await load(env)).state, live = isLive(s) && mine(s), told = live && s.told.includes(at);
-  return { now, name: s.name, you: s.contacts[at].name, live: told, sos: s.sos, due: clockText(s.due, s.tz), zone: s.tz, handling: s.phase === 'handling' ? (s.handler === at ? 'you' : s.contacts[s.handler].name) : '', cant: !!s.cant?.includes(at), canUndo: !live && s.undo?.by === at && s.undo.state.run === +run && s.undo.until > now };
+  const at = +i, r = +run;
+  const ended = { error: 'This alert has ended.' };
+  if (b) await change(env, now, s => onRun(s, r, t => t.run === r || b.action === 'undo' ? rules.contact(t, now, { i: at, action: b.action, news: b.news }) : ended) || ended);
+  else await change(env, now, s => onRun(s, r, t => t.run === r && isLive(t) && t.told.includes(at) && unopened(t, at) ? open(t, at) : null));
+  const s = (await load(env)).state, t = trackOf(s, r), live = !!t && t.run === r && isLive(t) && t.told.includes(at), you = s.contacts[at]?.name || '';
+  const out = { now, name: s.name, you, live, zone: s.tz, canUndo: !live && !!t && t.undo?.by === at && t.undo.state.run === r && t.undo.until > now, pausedUntil: s.phase === 'paused' && s.run === r ? s.pausedUntil : 0 };
+  if (!live) return out;
+  // Private details are sent only while this contact has an active alert.
+  const d = await readDetails(env), seen = +await getMeta(env, 'seen') || 0;
+  return {
+    ...out, sos: t.sos, timer: !!t.timer, dueAt: t.due, updates: UPDATES, last: s.last || 0, seen,
+    handling: t.phase === 'handling' ? (t.handler === at ? 'you' : s.contacts[t.handler].name) : '', cant: t.cant.includes(at),
+    addr: d.addr || '', med: d.med || '', access: d.access || '', care: d.care || '', note: d.note || null, plan: t.timer ? d.plan || '' : '', more: t.timer ? d.more || '' : ''
+  };
 }
 
 async function handle(req, env, ctx, now) {
@@ -197,6 +258,7 @@ async function handle(req, env, ctx, now) {
   if (name === 'contact') { const v = await contactView(env, req, body, now); if (body) ctx.waitUntil(flush(env, now)); return json(v); }
   if (name === 'setup' && body) return post.setup(env, req, body, now);
   if (!await signedIn(env, req)) return json({ setup: true }, 401);
+  if (now - (+await getMeta(env, 'seen') || 0) > MIN) await setMeta(env, 'seen', now);
   if (name === 'status' && !body) return json({ ...await view(env, now), key: publicKey(JSON.parse(env.VAPID_KEY)) });
   if (!body || !Object.hasOwn(post, name)) throw new Problem('Not found.', 404);
   const early = await post[name](env, req, body, now);

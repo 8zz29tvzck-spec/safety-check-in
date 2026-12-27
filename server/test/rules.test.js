@@ -27,7 +27,7 @@ test('checking in on time sends nothing and moves to the next day', () => {
 test('an early check-in does not cancel the one that is due', () => { const s = fresh(), due = s.due; actions.checkIn(s, due - 300 * MIN); assert.equal(s.due, due); });
 test('checking in during an alert tells only the contacts who were alerted', () => {
   const { s } = run(fresh(), 42); const r = actions.checkIn(s, s.due + 33 * MIN);
-  assert.deepEqual(r.messages.map(m => m.kind + m.contact), ['clear0']); assert.equal(r.cancel, true); assert.equal(s.phase, 'wait');
+  assert.deepEqual(r.messages.map(m => m.kind + m.contact), ['clear0']); assert.deepEqual(r.cancel, { run: 1 }); assert.equal(s.phase, 'wait');
 });
 test('after an outage the user still gets a warning before contacts', () => {
   const s = fresh(), due = s.due, { kinds } = run(s, 30, due + 300 * MIN, due);
@@ -40,12 +40,12 @@ test('an outage part way through still leaves time to answer', () => {
 test('running the same minute twice gives the same message number', () => { const s = fresh(); assert.equal(advance(s, s.next).messages[0].id, advance(s, s.next).messages[0].id); });
 test('a handling contact is asked for news, then the next contact is alerted', () => {
   let { s } = run(fresh(), 41); const due = s.due, now = due + 32 * MIN, r = actions.contact(s, now, { i: 0, action: 'handle' });
-  assert.deepEqual(r.messages, []); const k = run(s, 60, now, due).kinds;
+  assert.deepEqual(r.messages.map(m => m.to + m.kind), ['userhandling']); const k = run(s, 60, now, due).kinds;
   assert.deepEqual(k.slice(0, 2), ['62:update0', '64:update0t']);
 });
 test('two contacts cannot both handle it, and the other is told', () => {
   let { s } = run(fresh(), 46); const now = s.due + 36 * MIN;
-  assert.deepEqual(actions.contact(s, now, { i: 1, action: 'handle' }).messages.map(m => m.kind + m.contact), ['handling0']);
+  assert.deepEqual(actions.contact(s, now, { i: 1, action: 'handle' }).messages.map(m => m.kind + (m.contact ?? 'user')), ['handling0', 'handlinguser']);
   assert.match(actions.contact(s, now, { i: 0, action: 'handle' }).error, /already handling/);
 });
 test('a contact who can\'t help passes it on, and nobody is left out for good', () => {
@@ -57,7 +57,7 @@ test('a contact who can\'t help passes it on, and nobody is left out for good', 
 });
 test('"safe" ends the alert and can be undone for 30 minutes', () => {
   let { s } = run(fresh(), 46); const oldRun = s.run, seq = s.seq, now = s.due + 36 * MIN;
-  const r = actions.contact(s, now, { i: 0, action: 'safe' }); assert.deepEqual(r.messages.map(m => m.kind + m.contact), ['clearBy1']); assert.equal(s.phase, 'wait');
+  const r = actions.contact(s, now, { i: 0, action: 'safe' }); assert.deepEqual(r.messages.map(m => m.kind + (m.contact ?? 'user')), ['clearBy1', 'clearByuser']); assert.equal(s.phase, 'wait');
   const late = structuredClone(s); assert.match(actions.contact(late, now + 31 * MIN, { i: 0, action: 'undo' }).error, /no longer/);
   assert.match(actions.contact(structuredClone(s), now, { i: 1, action: 'undo' }).error, /no longer/);
   const u = actions.contact(s, now + MIN, { i: 0, action: 'undo' }); assert.equal(s.phase, 'handling'); assert.equal(s.run, oldRun); assert.ok(u.messages.every(m => m.id > seq + 1)); assert.equal(u.messages[0].kind, 'reopened');
