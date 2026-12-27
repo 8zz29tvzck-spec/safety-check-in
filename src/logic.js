@@ -3,13 +3,13 @@ import { Component as Base } from 'react';
 export default class Component extends Base {
   constructor(props) {
     super(props);
-    this.state = { ...this.fresh(), narrow: false, view: 'G', big: false, seen: 0 };
+    this.state = { ...this.fresh(), narrow: false, view: 'G', big: false, seen: 0, sound: false };
   }
   fresh() {
     return { a: 'welcome', phase: 'setup', mobile: '0491 570 006', sched: 'daily', time: '09:00', every: '12', grace: 15, method: 'tap', pin: '1234', pinErr: '', entry: '', pinBad: false, faceBad: false,
       addr: '14 Sample Street, Newtown NSW', med: 'Asthma', acc: 'Spare key at unit 4', care: 'Biscuit the cat, fed twice a day', trip: '', vault: [], item: null, itemErr: '', sure: false, sos: false, stage: '', rule: 30, hold: 0, proved: {}, openNote: '', letter: null, perm: { alarm: true, notes: true, place: true }, sent: false, order: ['Mia', 'Sam'], answer: { Mia: '', Sam: '' }, tested: false,
       paused: false, pauseFor: 24, tell: true, toldPause: false, ended: false, silent: false, edit: false, clock: 600, last: 542, covered: 0, dueAt: 0,
-      left: 900, who: 'Mia', c: 'inbox', box: { Mia: [], Sam: [] }, told: [], turn: '', called: false, rang: false, undo: null, by: '', timer: null, timerFor: 60, timerPlan: '', moved: null, move: 60, want: '', askOk: true, ask: null, days: [0, 1, 2, 3, 4, 5, 6], note: null, draft: { kind: 'text', text: '', secs: 0, rec: false }, noteErr: '', played: '', sms: '', smsLast: '', doneMsg: '', log: [] };
+      left: 900, who: 'Mia', c: 'inbox', box: { Mia: [], Sam: [] }, rel: { Mia: 'Mia Taylor, sister', Sam: 'Sam Lee, friend' }, pname: '', prel: '', perErr: '', told: [], turn: '', called: false, rang: false, undo: null, by: '', timer: null, timerFor: 60, timerPlan: '', moved: null, move: 60, want: '', askOk: true, ask: null, days: [0, 1, 2, 3, 4, 5, 6], note: null, draft: { kind: 'text', text: '', secs: 0, rec: false }, noteErr: '', played: '', sms: '', smsLast: '', doneMsg: '', log: [] };
   }
   componentDidMount() {
     this.size = () => { const n = window.innerWidth < 780; if (n !== this.state.narrow) this.setState({ narrow: n }); };
@@ -18,6 +18,7 @@ export default class Component extends Base {
     this.timer = setInterval(() => {
       const s = this.state;
       if (s.draft.rec) this.setState({ draft: { ...s.draft, secs: s.draft.secs + 1, rec: s.draft.secs < 29 } });
+      if (s.sound && !s.silent && s.a === 'alarm') this.beep();
       if (s.phase !== 'grace' && s.phase !== 'text') return;
       if (s.left <= 1) this.alertNext(); else this.setState({ left: s.left - 1 });
     }, 1000);
@@ -29,6 +30,21 @@ export default class Component extends Base {
     if (was && (was.c !== this.state.c || was.who !== this.state.who) && this.elC) this.elC.scrollTop = 0;
   }
   componentWillUnmount() { clearInterval(this.timer); window.removeEventListener('resize', this.size); }
+  beep() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const x = this.audio = this.audio || new Ctx();
+    x.resume();
+    [0, 0.25].forEach(at => {
+      const o = x.createOscillator(), v = x.createGain(), t = x.currentTime + at;
+      o.frequency.value = 880;
+      v.gain.setValueAtTime(0.0001, t);
+      v.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      v.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o.connect(v); v.connect(x.destination); o.start(t); o.stop(t + 0.2);
+    });
+  }
+  count() { return Object.values(this.state.box).reduce((n, b) => n + b.length, 0); }
   toHead(el) {
     const on = document.activeElement;
     if (!el || (on && on !== document.body && !el.contains(on))) return;
@@ -65,6 +81,7 @@ export default class Component extends Base {
   fileSize(b) { return b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1000)) + ' KB'; }
   secs(n) { return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); }
   daysText() { const d = [...this.state.days].sort().join(''); return d === '0123456' ? 'Every day' : d === '01234' ? 'Weekdays' : d === '56' ? 'Weekends' : [...d].map(i => this.dayNames[i].slice(0, 3)).join(', '); }
+  and(l) { return l.length > 2 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l.join(' and '); }
   days(n) { return n + ' day' + (n === 1 ? '' : 's'); }
   silent(rule) {
     const s = this.state, list = this.ready();
@@ -73,8 +90,8 @@ export default class Component extends Base {
   }
   release() {
     const s = this.state, items = s.vault.filter(v => v.rule === s.rule), box = { ...s.box };
-    ['Mia', 'Sam'].forEach(n => { if (items.some(v => v.to.includes(n))) box[n] = [...box[n], { t: 'Alex Taylor left something for you.', link: 'Open it', go: 'release', hot: true }]; });
-    const got = ['Mia', 'Sam'].filter(n => items.some(v => v.to.includes(n)));
+    s.order.forEach(n => { if (items.some(v => v.to.includes(n))) box[n] = [...box[n], { t: 'Alex Taylor left something for you.', link: 'Open it', go: 'release', hot: true }]; });
+    const got = s.order.filter(n => items.some(v => v.to.includes(n)));
     this.setState({ stage: 'released', c: 'inbox', who: got.includes(s.who) || !got.length ? s.who : got[0], clock: s.last + (s.rule + s.hold) * 1440, box, log: this.addLog('Files released', 'After ' + this.days(s.rule)) });
   }
   guard() { return this.live() || this.state.phase === 'silent'; }
@@ -164,8 +181,10 @@ export default class Component extends Base {
   jump(to) {
     const f = this.fresh(), mine = this.state.vault, kept = this.state.askOk;
     if (to !== 'setup') {
+      const { rel } = this.state, order = [...f.order, ...this.state.order.filter(n => !f.order.includes(n))];
+      Object.assign(f, { order, rel, who: order[0], box: Object.fromEntries(order.map(n => [n, []])) });
       f.vault = mine.length ? mine : this.samples();
-      Object.assign(f, { a: 'home', phase: 'idle', sent: true, tested: true, answer: { Mia: 'yes', Sam: 'yes' }, covered: 600, log: [{ a: 'Checked in', b: 542 }, { a: 'Checked in', b: -905 }], askOk: kept, note: { kind: 'text', text: 'Walking the river track this morning, back by lunch.', at: 542 } });
+      Object.assign(f, { a: 'home', phase: 'idle', sent: true, tested: true, answer: Object.fromEntries(f.order.map(n => [n, 'yes'])), covered: 600, log: [{ a: 'Checked in', b: 542 }, { a: 'Checked in', b: -905 }], askOk: kept, note: { kind: 'text', text: 'Walking the river track this morning, back by lunch.', at: 542 } });
       if (to === 'missed' || to === 'alert') Object.assign(f, { a: 'alarm', phase: to === 'alert' ? 'text' : 'grace', dueAt: 1980, clock: 1980 });
     }
     this.setState({ ...f, seen: 0, view: to === 'alert' ? 'C' : 'A' }, () => { if (to === 'alert') this.alertNext(); if (to === 'files') this.silent(this.rules()[0] || 30); });
@@ -193,7 +212,7 @@ export default class Component extends Base {
     const mine = (P === 'handling' || P === 'nudge') && s.turn === W;
     const status = n => ({ yes: 'Accepted', no: 'Declined', gone: 'Removed' }[s.answer[n]] || (s.sent ? 'Invited' : 'Not invited yet'));
     const is = {}, cv = {}, go = {};
-    ['welcome', 'mobile', 'sched', 'verify', 'perms', 'details', 'contacts', 'waiting', 'test', 'home', 'pin', 'face', 'done', 'alarm', 'late', 'pause', 'settings', 'people', 'sos', 'vault', 'item', 'silence', 'more', 'note', 'sms', 'timer'].forEach(n => { is[n] = s.a === n; go[n] = set({ a: n }); });
+    ['welcome', 'mobile', 'sched', 'verify', 'perms', 'details', 'contacts', 'waiting', 'test', 'home', 'pin', 'face', 'done', 'alarm', 'late', 'pause', 'settings', 'people', 'sos', 'vault', 'item', 'silence', 'more', 'note', 'sms', 'timer', 'person'].forEach(n => { is[n] = s.a === n; go[n] = set({ a: n }); });
     ['inbox', 'invite', 'alert', 'confirm', 'cleared', 'script', 'hold', 'release', 'letter'].forEach(n => { cv[n] = s.c === n; });
     const others = list.filter(n => n !== s.turn), nextUp = others[0] || s.turn;
     const left = this.rules().find(x => x > s.rule), due = s.vault.filter(v => v.rule === s.rule), it = s.item || { to: [], kind: 'file', rule: 30, name: '', body: '' };
@@ -203,7 +222,7 @@ export default class Component extends Base {
     const card = v => ({ t: v.name, d: v.kind === 'note' ? 'Message' : 'File, ' + this.fileSize(v.size), pick: show(v) });
     const shared = s.vault.filter(v => v.rule === 'alert' && v.to.includes(W));
     const now = P === 'silent' ? (s.stage === 'warn' ? 'Alex has been silent for ' + this.days(s.rule + s.hold - 2) + '. Everyone gets a final warning before anything is released.' : s.stage === 'hold' ? s.holder + ' put the release on hold for 7 days.' : due.length ? 'The files and messages were released only to the people Alex chose.' : 'Alex had nothing set to be released.') + (s.stage === 'released' && !left ? ' Alex can still check in to turn off the links.' : '')
-      : P === 'setup' ? (s.a === 'waiting' && !list.length ? "Alex has invited Mia and Sam. Open the invitation on the contact's phone and accept it." : 'Alex is setting up the app. Work through the steps on Alex\'s phone.')
+      : P === 'setup' ? (s.a === 'waiting' && !list.length ? 'Alex has invited ' + this.and(s.order) + ". Open the invitation on the contact's phone and accept it." : 'Alex is setting up the app. Work through the steps on Alex\'s phone.')
       : s.ask && P === 'idle' ? s.ask + ' has asked if Alex is OK. ' + (s.asked ? 'There was no answer in 30 minutes, so ' + s.ask + ' has been told.' : 'Alex can answer by checking in.')
       : s.paused ? 'Check-ins are paused, so no alerts will go out.' : P === 'idle' ? (s.ended ? "Alex's timer has finished. Nothing else is due." : s.timer ? 'Alex has a timer running as well as the usual check-ins.' : 'All is well. Alex can check in early or wait for the reminder.')
       : { reminder: 'A check-in is due in 10 minutes and Alex has a reminder.', grace: 'Alex missed the check-in. ' + (s.perm.alarm ? 'The alarm is ringing' : 'The phone alarm is off, so only notifications appear') + ", and contacts haven't been alerted yet.", text: 'Five minutes are left. Alex has also been sent a text message.',
@@ -212,20 +231,27 @@ export default class Component extends Base {
     const home = s.paused ? { tag: 'Paused', bg: '#FDEBDD', fg: '#B8400A', k: 'Check-ins resume', big: this.when(s.clock + s.pauseFor * 60) } : s.ended ? { tag: 'No timer running', bg: '#E9EDF1', fg: '#14263B', k: 'Your last timer', big: 'Finished' }
       : P === 'reminder' ? { tag: 'Check-in due soon', bg: '#FDEBDD', fg: '#B8400A', k: this.timed() ? 'Your timer ends' : 'Please check in by', big: this.when(s.dueAt) } : { tag: 'Protected', bg: '#E6EFF8', fg: '#1B5FA8', k: s.timer && this.due() === s.timer.at ? 'Your timer ends' : 'Next check-in', big: this.when(this.due()) };
     const chain = ['mobile', 'sched', 'verify', 'perms', 'details', 'contacts'], to = n => () => this.setState({ a: s.edit ? 'settings' : n, edit: false });
-    const names = list.join(' and '), people = { Mia: 'Mia Taylor, sister', Sam: 'Sam Lee, friend' };
+    const names = this.and(list), people = s.rel, thenList = list.slice(1).map(n => ', then ' + n).join('');
     const text = k => e => this.setState({ [k]: e.target.value });
     const flip = k => () => this.setState({ perm: { ...s.perm, [k]: !s.perm[k] } });
     const answer = v => () => { const a = { ...s.answer, [W]: v }; this.setState({ answer: a, c: 'inbox', box: this.post(s.box, [W], { t: v === 'yes' ? 'Thank you. You are now a trusted contact for Alex.' : 'You declined. Alex has been told. You can still open the invitation if you change your mind.' }) }); };
-    const openAlert = set({ c: 'alert', played: '' }), idle = P === 'idle' && !s.paused && !s.ended, count = s.box.Mia.length + s.box.Sam.length;
+    const openAlert = set({ c: 'alert', played: '' }), idle = P === 'idle' && !s.paused && !s.ended, count = this.count();
     return {
       refA: this.refA = this.refA || (e => { this.elA = e; }), refC: this.refC = this.refC || (e => { this.elC = e; }),
       is, cv, go, now, skipLabel, home, pin: s.pin, mobile: s.mobile, who: W, narrow: s.narrow,
       showG: !s.narrow || s.view === 'G', showA: !s.narrow || s.view === 'A', showC: !s.narrow || s.view === 'C',
       lay: s.narrow ? { flex: '1 1 100%', min: '0', full: 'calc(100dvh - 60px - env(safe-area-inset-bottom))', top: 'env(safe-area-inset-top)', gap: '0', bar: '52px', barPad: '0 16px', r1: '0', bezel: '0', grow: '1', h: '100%', r2: '0', head: 'none', headPad: 'calc(24px + env(safe-area-inset-top)) 18px 24px', page: '0 0 calc(60px + env(safe-area-inset-bottom))' }
         : { flex: '0 1 350px', min: '300px', full: 'auto', top: '0', gap: '12px', bar: '48px', barPad: '0', r1: '48px', bezel: '11px', grow: 'none', h: '680px', r2: '38px', head: '420px', headPad: '0', page: '36px clamp(16px, 3vw, 40px)' },
-      zoom: s.big ? 1.2 : 1, big: s.big, flipBig: set({ big: !s.big }), bigText: s.big ? 'On' : 'Off', askOk: s.askOk, flipAsk: set({ askOk: !s.askOk }), askText: s.askOk ? 'On' : 'Off',
+      sound: s.sound, soundText: s.sound ? 'On' : 'Off', flipSound: () => { if (!s.sound) this.beep(); this.setState({ sound: !s.sound }); }, zoom: s.big ? 1.2 : 1, big: s.big, flipBig: set({ big: !s.big }), bigText: s.big ? 'On' : 'Off', askOk: s.askOk, flipAsk: set({ askOk: !s.askOk }), askText: s.askOk ? 'On' : 'Off',
       asked: !!s.ask && P !== 'clear', askHead: s.ask + ' is asking if you are OK', canAsk: s.askOk && P === 'idle' && !s.paused && !s.ended && !s.ask && s.answer[W] === 'yes' && ['home', 'done'].includes(s.a),
       askAlex: () => this.setState({ ask: W, asked: false, box: this.post(s.box, [W], { t: 'We have asked Alex. We will tell you when Alex answers, or if there is no answer in 30 minutes.' }) }),
+      canAdd: s.order.length < 5, addPerson: set({ a: 'person', pname: '', prel: '', perErr: '' }), pname: s.pname, prel: s.prel, perErr: s.perErr, setPname: e => this.setState({ pname: e.target.value.slice(0, 14), perErr: '' }), setPrel: text('prel'), perLabel: P === 'setup' ? 'Add contact' : 'Add and send invitation', perBack: set({ a: P === 'setup' ? 'contacts' : 'people' }),
+      savePerson: () => {
+        const n = s.pname.trim(), have = s.order.some(x => x.toLowerCase() === n.toLowerCase());
+        if (!n || have) return this.setState({ perErr: n ? 'You already have a contact called ' + n + '.' : 'Enter a first name.' });
+        const box = { ...s.box, [n]: P === 'setup' ? [] : [{ t: 'Alex Taylor would like you to be a trusted contact for safety check\u2011ins.', link: 'View the invitation', go: 'invite' }] };
+        this.setState({ order: [...s.order, n], rel: { ...s.rel, [n]: n + (s.prel.trim() ? ', ' + s.prel.trim() : '') }, box, a: P === 'setup' ? 'contacts' : 'people', ...(P === 'setup' ? {} : { who: n, c: 'inbox' }) });
+      },
       dueSoon: P === 'reminder' && !this.timed(), canTimer: idle && !s.timer && s.sched !== 'once', noTimer: idle && !s.timer, timing: !!s.timer && (P === 'idle' || P === 'reminder') && !s.paused, timerHead: s.timer ? 'Timer ends at ' + this.clockText(s.timer.at) : '', timerText: s.timer ? s.timer.text : '',
       timers: [[30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours']].map(([v, t]) => [v, t, 'Ends ' + this.low(this.when(s.clock + v))]).map(pick(s.timerFor, 'timerFor')), timerPlan: s.timerPlan, setTimerPlan: text('timerPlan'),
       startTimer: () => this.setState({ a: 'home', timer: { at: s.clock + s.timerFor, text: s.timerPlan.trim() }, timerPlan: '', log: this.addLog('Timer started', s.clock) }), endTimer: () => this.confirmThen('timer'), addTimer: () => this.setState({ phase: 'idle', timer: { ...s.timer, at: s.timer.at + 30 } }), finishLabel: s.edit ? 'Done' : 'Finish setup', moreLabel: s.sched === 'once' ? 'Add time' : 'More time', moreHead: s.sched === 'once' ? 'Add time to your timer' : 'Need more time?',
@@ -241,9 +267,9 @@ export default class Component extends Base {
       sms: s.sms, setSms: text('sms'), smsBad: !!s.smsLast, smsLast: s.smsLast, smsAsk: (s.sos ? 'You asked for help and your contacts have been alerted.' : active ? 'Your contacts have been alerted.' : 'You missed a check-in.') + ' If you are safe, reply OK and your PIN.',
       sendSms: () => { const m = s.sms.trim().match(/^ok\W*(\d{4})$/i); if (m && m[1] === s.pin) this.setState({ sms: '', smsLast: '' }, () => this.success()); else if (s.sms.trim()) this.setState({ smsLast: s.sms.trim(), sms: '' }); },
       views: [seg(s.view, 'G', 'Guide', set({ view: 'G' })), seg(s.view, 'A', 'Alex', set({ view: 'A' })), seg(s.view, 'C', 'Contact' + (s.view !== 'C' && count > s.seen ? ' (new)' : ''), set({ view: 'C', seen: count }))],
-      whos: ['Mia', 'Sam'].map(n => seg(W, n, n, set({ who: n, c: 'inbox' }))),
+      whos: s.order.map(n => seg(W, n, n, set({ who: n, c: 'inbox' }))),
       jumps: [['setup', 'Setup'], ['home', 'Everyday check-in'], ['missed', 'Missed check-in'], ['alert', 'Contact alert'], ['files', 'Long silence']].map(([k, t]) => ({ t, pick: () => this.jump(k) })),
-      skip: () => { this.skipStep(); if (s.narrow) this.setState({}, () => { const x = this.state, c = ['alert', 'nudge'].includes(x.phase) || !!(x.asked && x.ask); this.setState({ view: c ? 'C' : 'A', seen: c ? x.box.Mia.length + x.box.Sam.length : x.seen }); }); },
+      skip: () => { this.skipStep(); if (s.narrow) this.setState({}, () => { const x = this.state, c = ['alert', 'nudge'].includes(x.phase) || !!(x.asked && x.ask); this.setState({ view: c ? 'C' : 'A', seen: c ? this.count() : x.seen }); }); },
       edit: s.edit, notEdit: !s.edit, stepOf: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(n => [n, s.edit ? 'Settings' : 'Step ' + n + ' of 7'])),
       prev: () => this.setState({ a: chain[chain.indexOf(s.a) - 1] || 'welcome', pinErr: '' }), schedNext: to('verify'), permNext: to('details'), detailNext: to('contacts'),
       setMobile: text('mobile'), setPin: e => this.setState({ pin: e.target.value.replace(/\D/g, '').slice(0, 4), pinErr: '' }), pinErr: s.pinErr,
@@ -255,28 +281,28 @@ export default class Component extends Base {
       manage: s.order.map((n, i) => ({ a: (i + 1) + '. ' + people[n], b: status(n), up: i > 0 && s.answer[n] === 'yes', can: s.answer[n] === 'yes' && list.length > 1, out: s.answer[n] === 'no' || s.answer[n] === 'gone' || !s.answer[n],
         first: set({ order: [n, ...s.order.filter(x => x !== n)] }), drop: () => this.setState({ answer: { ...s.answer, [n]: 'gone' }, vault: s.vault.map(v => ({ ...v, to: v.to.filter(x => x !== n) })), box: this.post(s.box, [n], { t: 'You are no longer a trusted contact for Alex.' }) }),
         again: () => this.setState({ answer: { ...s.answer, [n]: '' }, who: n, c: 'inbox', box: this.post(s.box, [n], { t: 'Alex Taylor would like you to be a trusted contact for safety check\u2011ins.', link: 'View the invitation', go: 'invite' }) }) })),
-      manageNote: list.length > 1 ? 'The real app would also let you add new people.' : names + ' is your only active contact, so cannot be removed.',
-      cover: list.length > 1 ? 'If you miss it, we alert ' + list[0] + ' first, then ' + list[1] + '.' : 'If you miss it, we alert ' + names + '.', early: P === 'idle', earlyNote: s.timer ? 'This checks you in and leaves the timer running.' : s.sched === 'once' ? 'Tap when you are home to end the timer.' : 'You can tap any time. Your next check-in stays the same.',
+      manageNote: list.length > 1 ? '' : names + ' is your only active contact, so cannot be removed.',
+      cover: list.length > 1 ? 'If you miss it, we alert ' + list[0] + ' first' + thenList + '.' : 'If you miss it, we alert ' + names + '.', early: P === 'idle', earlyNote: s.timer ? 'This checks you in and leaves the timer running.' : s.sched === 'once' ? 'Tap when you are home to end the timer.' : 'You can tap any time. Your next check-in stays the same.',
       pauses: [[4, '4 hours'], [24, '24 hours'], [72, '3 days']].map(([v, t]) => [v, t, 'Resumes ' + this.low(this.when(s.clock + v * 60))]).map(pick(s.pauseFor, 'pauseFor')),
       tell: s.tell, tellText: s.tell ? 'On' : 'Off', flipTell: set({ tell: !s.tell }), newTimer: set({ moved: null, ended: false, covered: 0, a: 'sched', edit: true }),
       lateBy: s.method === 'face' ? 'Face ID or your PIN' : 'your PIN', pinWrong: s.pinBad ? "That PIN doesn't match. Try again." : '',
       isOnce: s.sched === 'once', trip: s.trip, setTrip: text('trip'), care: s.care, setCare: text('care'),
-      sosText: 'We will text and call ' + (list[0] || 'your contact') + ' straight away' + (list[1] ? ', then ' + list[1] + ' if there is no answer' : '') + '. There is no waiting time.',
+      sosText: 'We will text and call ' + (list[0] || 'your contact') + ' straight away' + (list[1] ? thenList + ' if there is no answer' : '') + '. There is no waiting time.',
       sos: () => this.setState({ sos: true, dueAt: s.clock, told: [], turn: '' }, () => this.alertNext()),
       vaultLabel: 'Files and messages' + (s.vault.length ? ' (' + s.vault.length + ')' : ''), noVault: !s.vault.length,
-      vault: s.vault.map(v => ({ t: v.name, d: v.to.length ? 'To ' + v.to.join(' and ') + ', ' + ruleText(v.rule) : 'Nobody chosen. Tap to fix.', pick: () => this.setState({ a: 'item', item: { ...v }, itemErr: '', sure: false }) })),
+      vault: s.vault.map(v => ({ t: v.name, d: v.to.length ? 'To ' + this.and(v.to) + ', ' + ruleText(v.rule) : 'Nobody chosen. Tap to fix.', pick: () => this.setState({ a: 'item', item: { ...v }, itemErr: '', sure: false }) })),
       addFile: set({ a: 'item', itemErr: '', sure: false, item: { kind: 'file', name: '', size: 0, to: [], rule: 30 } }), addNote: set({ a: 'item', itemErr: '', sure: false, item: { kind: 'note', name: '', body: '', to: [], rule: 30 } }),
       itemHead: it.id ? 'Edit' + (it.kind === 'file' ? ' file' : ' message') : it.kind === 'file' ? 'Add a file' : 'Write a message', itemFile: it.kind === 'file', itemNote: it.kind === 'note', itemOld: !!it.id,
       pickFile: e => { const f = e.target.files && e.target.files[0]; if (f) change({ name: f.name, size: f.size })(); }, fileNote: it.name ? it.name + ', ' + this.fileSize(it.size) + '. The prototype reads only the name and size.' : 'The file stays on your device. The prototype reads only its name and size.',
       itemName: it.name, itemBody: it.body || '', setItemName: e => change({ name: e.target.value })(), setItemBody: e => change({ body: e.target.value })(),
-      itemTo: ['Mia', 'Sam'].map(n => { const on = it.to.includes(n); return { t: n, on, mark: on ? '\u2713 ' : '', line: on ? '#1B5FA8' : '#6F8296', bg: on ? '#E6EFF8' : '#FFFFFF', pick: change({ to: on ? it.to.filter(x => x !== n) : [...it.to, n] }) }; }),
+      itemTo: list.map(n => { const on = it.to.includes(n); return { t: n, on, mark: on ? '\u2713 ' : '', line: on ? '#1B5FA8' : '#6F8296', bg: on ? '#E6EFF8' : '#FFFFFF', pick: change({ to: on ? it.to.filter(x => x !== n) : [...it.to, n] }) }; }),
       itemRule: [['alert', 'When an alert starts', 'For care plans or medical details'], [7, 'After 7 days of silence', 'For urgent instructions'], [30, 'After 30 days of silence', 'For bills, insurance and letters'], [90, 'After 90 days of silence', 'For long trips or patchy signal']].map(([v, t, d]) => { const on = it.rule === v; return { t, d, on, mark: on ? '\u2713 ' : '', line: on ? '#1B5FA8' : '#6F8296', bg: on ? '#E6EFF8' : '#FFFFFF', pick: change({ rule: v }) }; }),
       ruleNote: it.rule === 'alert' ? 'They lose access when the alert ends.' : 'We warn you and your contacts first. You can stop it by checking in.', itemErr: s.itemErr,
       saveItem: () => { const e = !it.name.trim() ? (it.kind === 'file' ? 'Choose a file first.' : 'Give your message a title.') : !it.to.length ? 'Choose who gets it.' : ''; if (e) return this.setState({ itemErr: e }); this.setState({ a: 'vault', item: null, vault: it.id ? s.vault.map(v => v.id === it.id ? it : v) : [...s.vault, { ...it, id: Date.now() }] }); },
       dropLabel: s.sure ? 'Tap again to delete' : 'Delete', dropItem: () => s.sure ? this.setState({ a: 'vault', item: null, sure: false, vault: s.vault.filter(v => v.id !== it.id) }) : this.setState({ sure: true }),
       silTag: { warn: 'Final warning', hold: 'On hold', released: 'Released' }[s.stage] || '', silHead: { warn: 'Your files will be released in 2 days', hold: (s.holder || '') + ' has paused the release', released: 'Your files have been released' }[s.stage] || '',
       silText: { warn: 'You have not checked in for ' + this.days(s.rule + s.hold - 2) + '. Check in with ' + (s.method === 'face' ? 'Face ID or your PIN' : 'your PIN') + ' to stop this.', hold: 'Nothing will be released for 7 days. Check in to cancel it completely.', released: 'Check in to turn off the links. Anything already opened cannot be taken back.' }[s.stage] || '',
-      silItems: due.map(v => ({ a: v.name, b: v.to.length ? 'To ' + v.to.join(' and ') : 'Nobody chosen' })), silBtn: s.stage === 'released' ? "I'm OK, turn off links" : "I'm OK, stop the release",
+      silItems: due.map(v => ({ a: v.name, b: v.to.length ? 'To ' + this.and(v.to) : 'Nobody chosen' })), silBtn: s.stage === 'released' ? "I'm OK, turn off links" : "I'm OK, stop the release",
       silDays: this.days(s.rule + s.hold - 2), silLeft: '2 days', silRule: this.days(s.rule),
       hold: () => this.setState({ stage: 'hold', holder: W, c: 'inbox', box: this.post(s.box, list, { t: W + ' has put the release on hold for 7 days. Alex has been told.' }) }),
       proved: !!s.proved[W], unproved: !s.proved[W], prove: () => this.setState({ proved: { ...s.proved, [W]: true } }), mineItems: s.vault.filter(v => v.rule !== 'alert' && v.rule <= s.rule && v.to.includes(W)).map(card),
@@ -289,7 +315,7 @@ export default class Component extends Base {
       methods: [['tap', 'One tap', 'Fastest'], ['pin', 'PIN', 'Stops someone else checking in for you'], ['face', 'Face ID', 'Your face data stays on your phone']].map(pick(s.method, 'method')),
       perms: [['alarm', 'Phone alarm', 'Rings even in silent mode'], ['notes', 'Notifications', 'Reminds you before a check-in'], ['place', 'Location (optional)', 'Shared with contacts only during an alert']].map(([k, t, d]) => ({ t, d, on: s.perm[k], s: s.perm[k] ? 'On' : 'Off', c: s.perm[k] ? '#1B5FA8' : '#B8400A', pick: flip(k) })),
       people: s.order.map((n, i) => ({ a: (i + 1) + '. ' + people[n], b: status(n) })),
-      invite: () => this.setState({ a: 'waiting', sent: true, box: this.post(s.box, ['Mia', 'Sam'], { t: 'Alex Taylor would like you to be a trusted contact for safety check‑ins.', link: 'View the invitation', go: 'invite' }) }),
+      invite: () => this.setState({ a: 'waiting', sent: true, box: this.post(s.box, s.order.filter(n => s.answer[n] !== 'yes'), { t: 'Alex Taylor would like you to be a trusted contact for safety check‑ins.', link: 'View the invitation', go: 'invite' }) }),
       noAccept: !list.length, hasAccept: list.length > 0, accept: answer('yes'), decline: answer('no'),
       testMsg: (s.perm.alarm ? 'Your alarm rang' : 'Your phone alarm is off, so it did not ring') + ', and your contacts got their messages.',
       tested: s.tested, notTested: !s.tested, runTest: () => this.setState({ tested: true, c: 'inbox', box: this.post(s.box, list, { t: 'TEST ONLY. Alex is safe. This is how an alert will reach you.' }) }),
