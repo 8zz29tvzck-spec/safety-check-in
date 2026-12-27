@@ -1,0 +1,117 @@
+// Runs the real Worker and database locally, with a pretend phone that decrypts what it is sent.
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Miniflare } from 'miniflare';
+import * as ece from 'http_ece';
+
+const MIN = 60000, CODE = 'TESTCODE23', PIN = '4821', SECRET = 'local-test-secret', O = 'https://test.local';
+const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
+const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }), jwk = privateKey.export({ format: 'jwk' });
+let mf, db, push, origin, cookie, dir, mode = 201, got = [], now = Date.parse('2026-12-27T10:00:00Z');
+const phone = crypto.createECDH('prime256v1'); phone.generateKeys(); const auth = crypto.randomBytes(16);
+
+const boot = () => { mf = new Miniflare({ modules: true, scriptPath: 'dist/worker.js', compatibilityDate: '2026-07-01', d1Databases: ['DB'], d1Persist: dir, bindings: { APP_SECRET: SECRET, VAPID_KEY: JSON.stringify(jwk), TEST_CLOCK: '1', TEST_PUSH_ORIGIN: origin } }); };
+const call = async (path, body, h = {}) => { const r = await mf.dispatchFetch(O + path, { method: body ? 'POST' : 'GET', headers: { ...(cookie ? { cookie } : {}), ...(body ? { origin: O } : {}), ...h }, body: body && JSON.stringify(body) }); return { status: r.status, h: r.headers, d: await r.json() }; };
+const setNow = async t => { now = t; await db.prepare("INSERT INTO meta VALUES ('test_now', ?1) ON CONFLICT (k) DO UPDATE SET v = ?1").bind(String(t)).run(); };
+const cron = async (n = 1) => { const w = await mf.getWorker(); await Promise.all(Array.from({ length: n }, () => w.scheduled({ cron: '* * * * *' }))); };
+const minutes = async (n, copies = 1) => { for (let i = 0; i < n; i++) { await setNow(now + MIN); await cron(copies); } };
+const titles = () => got.map(g => g.title), state = async () => (await call('/api/status')).d.state;
+const act = (action, extra) => call('/api/act', { action, ...extra });
+const link = g => ({ 'x-link': g.link.split('#')[1] });
+
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'alerts-'));
+  push = http.createServer((q, s) => { const c = []; q.on('data', x => c.push(x)); q.on('end', () => {
+    if (mode !== 201) { s.writeHead(mode).end('no'); return; }
+    const m = JSON.parse(ece.decrypt(Buffer.concat(c), { version: 'aes128gcm', privateKey: phone, authSecret: auth.toString('base64url') }));
+    const [, t, k] = q.headers.authorization.match(/^vapid t=(.+), k=(.+)$/), [a, b, sig] = t.split('.'), claims = JSON.parse(Buffer.from(b, 'base64url'));
+    assert.equal(claims.aud, origin); assert.ok(claims.exp * 1000 - now <= 864e5);
+    assert.ok(crypto.verify('sha256', Buffer.from(`${a}.${b}`), { key: crypto.createPublicKey(privateKey), dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')));
+    assert.equal(k, Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64url'));
+    got.push(m); s.writeHead(201).end();
+  }); });
+  await new Promise(r => push.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${push.address().port}`;
+  boot(); db = await mf.getD1Database('DB');
+  for (const q of (await readFile('schema.sql', 'utf8')).split(';').map(x => x.trim()).filter(Boolean)) await db.prepare(q).run();
+  await db.prepare("INSERT INTO meta VALUES ('code', ?)").bind(hmac(`code:${CODE}`)).run(); await setNow(now);
+});
+after(async () => { await mf.dispose(); push.close(); });
+const subscribe = () => call('/api/subscribe', { endpoint: `${origin}/phone`, keys: { p256dh: phone.getPublicKey('base64url'), auth: auth.toString('base64url') } });
+
+test('setup needs the right code, and locks after five wrong tries', async () => {
+  const good = { code: 'test-code23', pin: PIN, name: 'Alex', time: '09:00', grace: '30', tz: 'Australia/Sydney' };
+  assert.equal((await call('/api/status')).status, 401);
+  for (let i = 0; i < 5; i++) assert.equal((await call('/api/setup', { ...good, code: 'nope' })).status, 403);
+  assert.equal((await call('/api/setup', good)).status, 429);
+  await setNow(now + 6 * MIN);
+  const r = await call('/api/setup', good); assert.equal(r.status, 200, JSON.stringify(r.d));
+  assert.match(r.h.get('set-cookie'), /Secure; HttpOnly; SameSite=Strict/); cookie = r.h.get('set-cookie').split(';')[0];
+  assert.equal((await state()).phase, 'wait');
+});
+test('other sites, other push hosts and other pages are refused', async () => {
+  assert.equal((await call('/api/act', { action: 'checkIn' }, { origin: 'https://evil.example' })).status, 403);
+  for (const endpoint of ['https://evil.example/x', 'https://push.apple.com.evil.example/x', 'http://web.push.apple.com/x', 'https://a@web.push.apple.com/x']) assert.equal((await call('/api/subscribe', { endpoint, keys: { p256dh: phone.getPublicKey('base64url'), auth: auth.toString('base64url') } })).status, 400);
+  assert.equal((await call('/api/constructor', {})).status, 404);
+  assert.equal((await call('/api/act', { action: 'contact', i: 0 })).status, 400);
+});
+test('a missed check-in sends each message once, even when the timer runs three times at once', async () => {
+  assert.equal((await subscribe()).d.phones, 1);
+  const { due } = await state(); await setNow(due - 11 * MIN); await minutes(47, 3);
+  assert.deepEqual(titles(), ['Check-in due soon', 'Are you OK?', 'Last warning', 'TEST, to Kim: Alex missed a check-in', 'TEST, to Jordan: Alex missed a check-in']);
+  assert.match(got[1].body, /9:00 am.*Kim at 9:30 am/);
+});
+test('the alert survives a restart', async () => {
+  await mf.dispose(); boot(); db = await mf.getD1Database('DB'); got = [];
+  assert.equal((await state()).phase, 'alert'); await minutes(5); assert.deepEqual(titles(), ['TEST, to Kim: Still no answer from Alex']);
+});
+test('a contact link works for that contact and alert only', async () => {
+  const h = link(got[0]); const keep = cookie; cookie = '';
+  let r = await call('/api/contact', null, h); assert.deepEqual([r.d.live, r.d.you, r.d.name], [true, 'Kim', 'Alex']);
+  assert.equal((await call('/api/contact', null, { 'x-link': h['x-link'].replace(/^0/, '1') })).status, 404);
+  assert.equal((await call('/api/contact', null, { 'x-link': 'x' })).status, 404);
+  got = []; r = await call('/api/contact', { action: 'handle' }, h); assert.equal(r.d.handling, 'you');
+  cookie = keep; await cron(); assert.deepEqual(titles(), ['TEST, to Jordan: Kim is handling it']);
+});
+test('checking in during an alert needs the PIN, then everyone is told', async () => {
+  const h = got[0]; got = [];
+  assert.deepEqual((await act('checkIn')).d, { needsPin: true }); assert.equal((await act('checkIn', { pin: '0000' })).status, 403);
+  assert.equal((await state()).phase, 'handling');
+  assert.equal((await act('checkIn', { pin: PIN })).d.state.phase, 'wait');
+  assert.deepEqual(titles(), ['TEST, to Kim: All clear', 'TEST, to Jordan: All clear']);
+  assert.equal((await call('/api/contact', null, link(h))).d.live, false);
+  assert.equal((await call('/api/contact', { action: 'safe' }, link(h))).status, 409);
+});
+test('a failed message is tried again until it gets through, and only once', async () => {
+  got = []; mode = 500; await act('quickTest'); await minutes(1);
+  let m = (await call('/api/status')).d.messages[0]; assert.equal(m.status, 'pending'); assert.match(m.error, /500/);
+  mode = 201; await minutes(2); assert.equal(titles().filter(t => t === 'Check-in due soon').length, 1); assert.ok(titles().includes('Are you OK?'));
+});
+test('checking in stops messages that have not gone out yet', async () => {
+  await act('checkIn'); await act('quickTest'); mode = 500; await minutes(2); await act('checkIn'); got = []; mode = 201; await minutes(10); assert.deepEqual(got, []);
+});
+test('messages wait when a phone is no longer registered, and go when it is back', async () => {
+  mode = 410; await act('sos'); assert.equal((await call('/api/status')).d.phones, 0); mode = 201; got = [];
+  await minutes(1); assert.deepEqual(got, []); assert.match((await call('/api/status')).d.messages[0].error, /No phone/);
+  await subscribe(); await minutes(2); assert.ok(titles().includes('TEST, to Kim: Alex needs help'));
+});
+test('"safe" can be undone from the same link', async () => {
+  const kim = link(got.find(g => /to Kim/.test(g.title))); 
+  let r = await call('/api/contact', { action: 'safe' }, kim); assert.deepEqual([r.d.live, r.d.canUndo], [false, true]);
+  r = await call('/api/contact', { action: 'undo' }, kim); assert.deepEqual([r.d.live, r.d.handling], [true, 'you']);
+  assert.equal((await act('checkIn', { pin: PIN })).d.state.phase, 'wait');
+});
+test('two actions at once cannot both win', async () => {
+  const r = await Promise.all([act('sos'), act('sos'), act('sos')]); assert.equal(r.filter(x => x.status === 200).length, 1);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos' AND created = ?").bind(now).first('n')), 1);
+  await act('checkIn', { pin: PIN });
+});
+test('the same code and PIN sign a reinstalled app back in', async () => {
+  const old = cookie; cookie = ''; const base = { code: CODE, name: 'x', time: '10:00', grace: '15', tz: 'UTC' };
+  assert.equal((await call('/api/setup', { ...base, pin: '9999' })).status, 403);
+  const r = await call('/api/setup', { ...base, pin: PIN }); assert.equal(r.status, 200); cookie = r.h.get('set-cookie').split(';')[0]; assert.equal((await state()).time, '09:00'); assert.notEqual(old, cookie);
+});

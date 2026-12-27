@@ -1,0 +1,14 @@
+{
+  "name": "check-in-alert-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "http_ece": "^1.2.3",
+    "miniflare": "^4.20260730.0"
+  }
+}

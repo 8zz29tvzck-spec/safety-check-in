@@ -1,0 +1,11 @@
+<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1F3F63"><link rel="stylesheet" href="/style.css"><title>Check-in alert, private test</title><script type="module" src="/contact.js"></script></head>
+<body><header><p>Private test: what a contact sees</p></header>
+<main><p id="loading">Loading</p>
+<div id="page" hidden><section id="now" class="now warn"><h1 id="title" tabindex="-1"></h1><p id="detail"></p></section>
+<p id="problem" role="alert" class="error"></p>
+<div id="live" hidden><h2>What to do</h2><ol><li>Call <span class="who"></span>.</li><li>If there is no answer, go there or ask someone nearby.</li><li>If you think they are in danger, call 000. This app does not call for you.</li></ol>
+<button id="handle" class="main"></button><button id="cant">I can't help right now</button><button id="safe"></button></div>
+<button id="undo" hidden>Undo, they may not be safe</button>
+<p><a href="/">Back to the check-in screen</a></p></div>
+<dialog id="safeBox" aria-labelledby="safeTitle"><h2 id="safeTitle"></h2><p>Only confirm if you have spoken to them or seen them. This ends the alert for everyone.</p><button id="safeYes" class="main">Yes, they are safe</button><button id="safeNo">Go back</button></dialog>
+</main></body></html>
