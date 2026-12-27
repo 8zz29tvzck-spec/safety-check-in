@@ -9,7 +9,7 @@ export default class Component extends Base {
     return { a: 'welcome', phase: 'setup', mobile: '0491 570 006', sched: 'daily', time: '09:00', every: '12', grace: 15, method: 'tap', pin: '1234', pinErr: '', entry: '', pinBad: false, faceBad: false,
       addr: '14 Sample Street, Newtown NSW', med: 'Asthma', acc: 'Spare key at unit 4', care: 'Biscuit the cat, fed twice a day', trip: '', vault: [], item: null, itemErr: '', sure: false, sos: false, stage: '', rule: 30, hold: 0, proved: {}, openNote: '', letter: null, perm: { alarm: true, notes: true, place: true }, sent: false, order: ['Mia', 'Sam'], answer: { Mia: '', Sam: '' }, tested: false,
       paused: false, pauseFor: 24, tell: true, toldPause: false, ended: false, silent: false, edit: false, clock: 600, last: 542, covered: 0, dueAt: 0,
-      left: 900, who: 'Mia', c: 'inbox', box: { Mia: [], Sam: [] }, rel: { Mia: 'Mia Taylor, sister', Sam: 'Sam Lee, friend' }, pname: '', prel: '', perErr: '', quiet: false, qFrom: '22:00', qTo: '07:00', upd: '', told: [], turn: '', called: false, rang: false, undo: null, by: '', timer: null, timerFor: 60, timerPlan: '', moved: null, move: 60, want: '', askOk: true, ask: null, days: [0, 1, 2, 3, 4, 5, 6], note: null, draft: { kind: 'text', text: '', secs: 0, rec: false }, noteErr: '', played: '', sms: '', smsLast: '', doneMsg: '', log: [] };
+      left: 900, who: 'Mia', c: 'inbox', box: { Mia: [], Sam: [] }, rel: { Mia: 'Mia Taylor, sister', Sam: 'Sam Lee, friend' }, pname: '', prel: '', perErr: '', quiet: false, qFrom: '22:00', qTo: '07:00', upd: '', fam: null, told: [], turn: '', called: false, rang: false, undo: null, by: '', timer: null, timerFor: 60, timerPlan: '', moved: null, move: 60, want: '', askOk: true, ask: null, days: [0, 1, 2, 3, 4, 5, 6], note: null, draft: { kind: 'text', text: '', secs: 0, rec: false }, noteErr: '', played: '', sms: '', smsLast: '', doneMsg: '', log: [] };
   }
   load() {
     try {
@@ -42,6 +42,9 @@ export default class Component extends Base {
   }
   componentDidUpdate(props, was) {
     if (was && was !== this.state) this.save();
+    const f = this.state.fam, o = was && was.fam;
+    if (f && o && f.k !== o.k && this.elA) { this.elA.scrollTop = 0; this.toHead(this.elA); }
+    if (f && o && f.p !== o.p && this.elC) { this.elC.scrollTop = 0; this.toHead(this.elC); }
     if (was && was.a !== this.state.a && this.elA) this.elA.scrollTop = 0;
     if (was && was.a !== this.state.a) this.toHead(this.elA);
     if (was && was.c !== this.state.c) this.toHead(this.elC);
@@ -175,6 +178,37 @@ export default class Component extends Base {
     const from = this.dueBase();
     this.setState({ want: '', entry: '', a: 'home', phase: 'idle', moved: { from, to: from + s.move }, log: this.addLog('Check-in moved', from + s.move) });
   }
+  famAlert(why, clock) {
+    const f = { ...this.state.fam, clock: clock || this.state.fam.clock };
+    this.setState({ fam: { ...f, phase: why, k: why === 'help' ? 'told' : 'prompt', p: 'alert', at: f.clock, called: false, nan: '', log: [{ a: why === 'help' ? 'Ruby asked for help' : 'Missed check-in', b: this.clockText(f.clock) }, ...f.log] } });
+  }
+  famSkip() {
+    const f = this.state.fam, put = o => this.setState({ fam: { ...f, ...o } });
+    if (f.phase === 'wait') return put({ phase: 'prompt', k: 'prompt', clock: f.due });
+    if (f.phase === 'prompt') return this.famAlert('missed', f.due + 5);
+    if (f.phase === 'safe') return this.jump('family');
+    if (!f.nan) return put({ nan: 'auto', clock: f.clock + 5, log: [{ a: 'Nan alerted', b: this.clockText(f.clock + 5) }, ...f.log] });
+  }
+  famVals() {
+    const f = this.state.fam;
+    if (!f) return { due: '', times: [], log: [], facts: [] };
+    const put = o => () => this.setState({ fam: { ...f, ...o } }), T = t => this.clockText(t), hot = f.phase === 'missed' || f.phase === 'help';
+    const note = (a, o) => put({ ...o, log: [{ a, b: T(f.clock) }, ...f.log] }), alarm = f.phase === 'help' ? 'told' : f.phase === 'wait' ? 'home' : 'prompt';
+    return {
+      due: T(f.due), canLate: !f.late && ['wait', 'prompt'].includes(f.phase), wasLate: f.late, late: note('Running 15 minutes late', { late: true, due: f.due + 15, phase: 'wait', k: 'home' }),
+      promptText: hot ? 'We have told Mum. Tap when you are home, or call her.' : 'If you don\'t answer in 5 minutes, we will tell Mum.',
+      goHelp: put({ k: 'ask' }), help: () => this.famAlert('help'), see: put({ k: 'see' }), kidBack: put({ k: alarm }),
+      safe: note(hot ? 'Ruby says they are safe' : 'Ruby is home', { phase: 'safe', k: 'safe', p: 'home' }), confirm: put({ p: 'confirm' }), keep: put({ p: 'alert' }), safeBy: note('You marked Ruby safe', { phase: 'safe', k: 'safe', p: 'home' }),
+      tag: f.phase === 'safe' ? 'All clear' : f.late ? 'Running late' : 'School day', head: f.phase === 'safe' ? 'Ruby is safe' : f.phase === 'prompt' ? 'Waiting for Ruby' : 'Ruby is due home by ' + T(f.due),
+      sub: f.phase === 'safe' ? 'Nothing else is due today.' : f.phase === 'prompt' ? 'Ruby was due at ' + T(f.due) + '. We are asking them now, and will tell you by ' + T(f.due + 5) + ' if there is no answer.' : 'We will tell you when Ruby checks in, or if they miss it.',
+      canEdit: f.phase === 'wait' && !f.late, times: [930, 945, 960].map(v => { const on = f.due === v; return { t: T(v), on, mark: '', line: on ? '#1B5FA8' : '#6F8296', bg: on ? '#E6EFF8' : '#FFFFFF', pick: put({ due: v }) }; }), log: f.log,
+      alertHead: f.phase === 'help' ? 'Ruby needs help' : 'Ruby hasn\'t checked in', alertText: f.phase === 'help' ? 'Ruby pressed I need help at ' + T(f.at) + '.' : 'Ruby was due home at ' + T(f.due) + ' and did not answer the reminder.',
+      facts: [{ a: 'Location', b: f.phase === 'help' ? 'Near the library, just now' : 'Near the school gate, ' + T(f.due - 25) }, { a: 'Phone', b: 'Online, battery 41%' }, { a: 'Usually with', b: 'Leo, from next door' }, { a: 'Other adult', b: f.nan ? 'Nan, told at ' + T(f.clock) : 'Nan, not told yet' }],
+      call: put({ called: true }), called: !!f.called, callNote: 'In the real app, your phone would now call Ruby.',
+      kidNews: f.nan ? 'Nan has been told as well.' : 'Mum can see where you are now.',
+      canNan: !f.nan, nan: note('You asked Nan to check', { nan: 'asked' }), nanAsked: !!f.nan, nanNote: f.nan === 'auto' ? 'You had not answered for 5 minutes, so we told Nan too.' : 'Nan has been asked to check on Ruby.'
+    };
+  }
   handle(n) {
     const s = this.state, rest = s.told.filter(x => x !== n);
     this.setState({ phase: 'handling', turn: n, c: 'alert', upd: '', box: this.post(s.box, rest, { t: n + ' is handling the alert for Alex. We will tell you when there is news.' }) });
@@ -186,6 +220,7 @@ export default class Component extends Base {
   }
   skipStep() {
     const s = this.state;
+    if (s.fam) return this.famSkip();
     if (s.paused) return this.resume(true);
     if (s.phase === 'silent') {
       if (s.stage === 'warn') return this.release();
@@ -208,6 +243,7 @@ export default class Component extends Base {
       Object.assign(f, { order, rel, who: order[0], box: Object.fromEntries(order.map(n => [n, []])) });
       f.vault = mine.length ? mine : this.samples();
       Object.assign(f, { a: 'home', phase: 'idle', sent: true, tested: true, answer: Object.fromEntries(f.order.map(n => [n, 'yes'])), covered: 600, log: [{ a: 'Checked in', b: 542 }, { a: 'Checked in', b: -905 }], askOk: kept, note: { kind: 'text', text: 'Walking the river track this morning, back by lunch.', at: 542 } });
+      if (to === 'family') f.fam = { phase: 'wait', k: 'home', p: 'home', clock: 905, due: 945, late: false, nan: '', log: [{ a: 'Left for school', b: this.clockText(495) }] };
       if (to === 'missed' || to === 'alert') Object.assign(f, { a: 'alarm', phase: to === 'alert' ? 'text' : 'grace', dueAt: 1980, clock: 1980 });
     }
     this.setState({ ...f, seen: 0, view: to === 'alert' ? 'C' : 'A' }, () => { if (to === 'alert') this.alertNext(); if (to === 'files') this.silent(this.rules()[0] || 30); });
@@ -244,13 +280,13 @@ export default class Component extends Base {
     const show = v => () => this.setState(v.kind === 'note' ? { letter: { name: v.name, body: v.body || 'This message is empty.', back: s.c }, c: 'letter' } : { openNote: v.name + ' would open here in the real app.' });
     const card = v => ({ t: v.name, d: v.kind === 'note' ? 'Message' : 'File, ' + this.fileSize(v.size), pick: show(v) });
     const shared = s.vault.filter(v => v.rule === 'alert' && v.to.includes(W));
-    const now = P === 'silent' ? (s.stage === 'warn' ? 'Alex has been silent for ' + this.days(s.rule + s.hold - 2) + '. Everyone gets a final warning before anything is released.' : s.stage === 'hold' ? s.holder + ' put the release on hold for 7 days.' : due.length ? 'The files and messages were released only to the people Alex chose.' : 'Alex had nothing set to be released.') + (s.stage === 'released' && !left ? ' Alex can still check in to turn off the links.' : '')
+    const now = s.fam ? { wait: 'Ruby, 12, walks home from school. Check in on Ruby\'s phone, or skip ahead.', prompt: 'Ruby is due home and the phone is asking. Nobody else has been told yet.', missed: s.fam.nan ? 'Two adults now know that Ruby has not checked in.' : 'Ruby has not answered, so their parent has been told.', help: 'Ruby has asked for help and their parent has been told.', safe: 'Ruby is safe and everyone knows.' }[s.fam.phase] : P === 'silent' ? (s.stage === 'warn' ? 'Alex has been silent for ' + this.days(s.rule + s.hold - 2) + '. Everyone gets a final warning before anything is released.' : s.stage === 'hold' ? s.holder + ' put the release on hold for 7 days.' : due.length ? 'The files and messages were released only to the people Alex chose.' : 'Alex had nothing set to be released.') + (s.stage === 'released' && !left ? ' Alex can still check in to turn off the links.' : '')
       : P === 'setup' ? (s.a === 'waiting' && !list.length ? 'Alex has invited ' + this.and(s.order) + ". Open the invitation on the contact's phone and accept it." : 'Alex is setting up the app. Work through the steps on Alex\'s phone.')
       : s.ask && P === 'idle' ? s.ask + ' has asked if Alex is OK. ' + (s.asked ? 'There was no answer in 30 minutes, so ' + s.ask + ' has been told.' : 'Alex can answer by checking in.')
       : s.paused ? 'Check-ins are paused, so no alerts will go out.' : P === 'idle' ? (!list.length ? 'Alex has no active contacts, so nobody would be alerted.' : s.ended ? "Alex's timer has finished. Nothing else is due." : s.timer ? 'Alex has a timer running as well as the usual check-ins.' : 'All is well. Alex can check in early or wait for the reminder.')
       : { reminder: 'A check-in is due in 10 minutes and Alex has a reminder.', grace: 'Alex missed the check-in. ' + (s.perm.alarm ? 'The alarm is ringing' : 'The phone alarm is off, so only notifications appear') + ", and contacts haven't been alerted yet.", text: 'Five minutes are left. Alex has also been sent a text message.',
         alert: s.turn + ' has been texted and called. See what arrives on the contact\'s phone.', handling: s.turn + ' has taken responsibility for finding Alex.', nudge: s.turn + ' has gone quiet, so the app has asked for an update.', clear: 'The alert is over. Everyone who was alerted has been told.' }[P];
-    const skipLabel = P === 'silent' ? { warn: 'Skip 2 days to the release', hold: 'Skip to the end of the hold', released: left ? 'Skip to the next release' : '' }[s.stage] : s.paused ? 'Skip to the end of the pause' : P === 'setup' || (P === 'idle' && (s.ended || !list.length)) ? '' : P === 'idle' && s.ask && !s.asked ? 'Skip 30 minutes with no answer' : { idle: 'Skip to the reminder', reminder: 'Skip to a missed check-in', grace: 'Skip to the last 5 minutes', text: 'Skip to the end of the timer', alert: 'Skip 5 minutes with no answer', handling: 'Skip 30 minutes with no update', nudge: 'Skip 10 minutes with no answer', clear: 'Finish this alert' }[P];
+    const skipLabel = s.fam ? { wait: 'Skip to ' + this.clockText(s.fam.due), prompt: 'Skip 5 minutes with no answer', safe: 'Start this again' }[s.fam.phase] || (s.fam.nan ? '' : 'Skip 5 minutes with no answer') : P === 'silent' ? { warn: 'Skip 2 days to the release', hold: 'Skip to the end of the hold', released: left ? 'Skip to the next release' : '' }[s.stage] : s.paused ? 'Skip to the end of the pause' : P === 'setup' || (P === 'idle' && (s.ended || !list.length)) ? '' : P === 'idle' && s.ask && !s.asked ? 'Skip 30 minutes with no answer' : { idle: 'Skip to the reminder', reminder: 'Skip to a missed check-in', grace: 'Skip to the last 5 minutes', text: 'Skip to the end of the timer', alert: 'Skip 5 minutes with no answer', handling: 'Skip 30 minutes with no update', nudge: 'Skip 10 minutes with no answer', clear: 'Finish this alert' }[P];
     const home = s.paused ? { tag: 'Paused', bg: '#FDEBDD', fg: '#B8400A', k: 'Check-ins resume', big: this.when(s.clock + s.pauseFor * 60) } : s.ended ? { tag: 'No timer running', bg: '#E9EDF1', fg: '#14263B', k: 'Your last timer', big: 'Finished' }
       : P === 'reminder' ? { tag: 'Check-in due soon', bg: '#FDEBDD', fg: '#B8400A', k: this.timed() ? 'Your timer ends' : 'Please check in by', big: this.when(s.dueAt) } : { tag: list.length ? 'Protected' : 'Not protected', bg: list.length ? '#E6EFF8' : '#FDEBDD', fg: list.length ? '#1B5FA8' : '#B8400A', k: s.timer && this.due() === s.timer.at ? 'Your timer ends' : 'Next check-in', big: this.when(this.due()) };
     const chain = ['mobile', 'sched', 'verify', 'perms', 'details', 'contacts'], to = n => () => this.setState({ a: s.edit ? 'settings' : n, edit: false });
@@ -262,7 +298,8 @@ export default class Component extends Base {
     return {
       refA: this.refA = this.refA || (e => { this.elA = e; }), refC: this.refC = this.refC || (e => { this.elC = e; }),
       is, cv, go, now, skipLabel, home, pin: s.pin, mobile: s.mobile, who: W, narrow: s.narrow,
-      showG: !s.narrow || s.view === 'G', showA: !s.narrow || s.view === 'A', showC: !s.narrow || s.view === 'C',
+      showG: !s.narrow || s.view === 'G', showA: !s.fam && (!s.narrow || s.view === 'A'), showC: !s.fam && (!s.narrow || s.view === 'C'), showK: !!s.fam && (!s.narrow || s.view === 'A'), showD: !!s.fam && (!s.narrow || s.view === 'C'), isFam: !!s.fam, fam: this.famVals(),
+      kid: Object.fromEntries(['home', 'prompt', 'ask', 'told', 'see', 'safe'].map(k => [k, !!s.fam && s.fam.k === k])), par: Object.fromEntries(['home', 'alert', 'confirm'].map(k => [k, !!s.fam && s.fam.p === k])),
       lay: s.narrow ? { flex: '1 1 100%', min: '0', full: 'calc(100dvh - 60px - env(safe-area-inset-bottom))', top: 'env(safe-area-inset-top)', gap: '0', bar: '52px', barPad: '0 16px', r1: '0', bezel: '0', grow: '1', h: '100%', r2: '0', head: 'none', headPad: 'calc(24px + env(safe-area-inset-top)) 18px 24px', page: '0 0 calc(60px + env(safe-area-inset-bottom))' }
         : { flex: '0 1 350px', min: '300px', full: 'auto', top: '0', gap: '12px', bar: '48px', barPad: '0', r1: '48px', bezel: '11px', grow: 'none', h: '680px', r2: '38px', head: '420px', headPad: '0', page: '36px clamp(16px, 3vw, 40px)' },
       sound: s.sound, soundText: s.sound ? 'On' : 'Off', flipSound: () => { if (!s.sound) this.beep(); this.setState({ sound: !s.sound }); }, zoom: s.big ? 1.2 : 1, big: s.big, flipBig: set({ big: !s.big }), bigText: s.big ? 'On' : 'Off', askOk: s.askOk, flipAsk: set({ askOk: !s.askOk }), askText: s.askOk ? 'On' : 'Off',
@@ -297,10 +334,10 @@ export default class Component extends Base {
       hasNote: !!s.note, noteHead: 'Alex\'s note, ' + (s.note ? this.low(this.when(s.note.at)) : ''), noteIsText: !!s.note && s.note.kind === 'text', noteIsVoice: !!s.note && s.note.kind === 'voice', noteShow: !s.note ? '' : s.note.kind === 'text' ? s.note.text : 'Play voice note, ' + this.secs(s.note.secs), playNote: set({ played: 'The voice note would play here in the real app.' }), played: s.played,
       sms: s.sms, setSms: text('sms'), smsBad: !!s.smsLast, smsLast: s.smsLast, smsAsk: (s.sos ? 'You asked for help and your contacts have been alerted.' : active ? 'Your contacts have been alerted.' : 'You missed a check-in.') + ' If you are safe, reply OK and your PIN.',
       sendSms: () => { const m = s.sms.trim().match(/^ok\W*(\d{4})$/i); if (m && m[1] === s.pin) this.setState({ sms: '', smsLast: '' }, () => this.success()); else if (s.sms.trim()) this.setState({ smsLast: s.sms.trim(), sms: '' }); },
-      views: [seg(s.view, 'G', 'Guide', set({ view: 'G' })), seg(s.view, 'A', 'Alex', set({ view: 'A' })), seg(s.view, 'C', 'Contact' + (s.view !== 'C' && count > s.seen ? ' (new)' : ''), set({ view: 'C', seen: count }))],
+      views: [seg(s.view, 'G', 'Guide', set({ view: 'G' })), seg(s.view, 'A', s.fam ? 'Ruby' : 'Alex', set({ view: 'A' })), seg(s.view, 'C', (s.fam ? 'Parent' + (s.view !== 'C' && s.fam.p === 'alert' ? ' (new)' : '') : 'Contact') + (s.view !== 'C' && count > s.seen ? ' (new)' : ''), set({ view: 'C', seen: count }))],
       whos: s.order.map(n => seg(W, n, n, set({ who: n, c: 'inbox' }))),
-      jumps: [['setup', 'Setup'], ['home', 'Everyday check-in'], ['missed', 'Missed check-in'], ['alert', 'Contact alert'], ['files', 'Long silence']].map(([k, t]) => ({ t, pick: () => this.jump(k) })),
-      skip: () => { this.skipStep(); if (s.narrow) this.setState({}, () => { const x = this.state, c = ['alert', 'nudge'].includes(x.phase) || !!(x.asked && x.ask); this.setState({ view: c ? 'C' : 'A', seen: c ? this.count() : x.seen }); }); },
+      jumps: [['setup', 'Setup'], ['home', 'Everyday check-in'], ['missed', 'Missed check-in'], ['alert', 'Contact alert'], ['files', 'Long silence'], ['family', 'Parent and child']].map(([k, t]) => ({ t, pick: () => this.jump(k) })),
+      skip: () => { this.skipStep(); if (s.narrow) this.setState({}, () => { const x = this.state, c = x.fam ? x.fam.p === 'alert' : ['alert', 'nudge'].includes(x.phase) || !!(x.asked && x.ask); this.setState({ view: c ? 'C' : 'A', seen: c ? this.count() : x.seen }); }); },
       edit: s.edit, notEdit: !s.edit, stepOf: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(n => [n, s.edit ? 'Settings' : 'Step ' + n + ' of 7'])),
       prev: () => this.setState({ a: chain[chain.indexOf(s.a) - 1] || 'welcome', pinErr: '' }), schedNext: to('verify'), permNext: to('details'), detailNext: to('contacts'),
       setMobile: text('mobile'), setPin: e => this.setState({ pin: e.target.value.replace(/\D/g, '').slice(0, 4), pinErr: '' }), pinErr: s.pinErr,
