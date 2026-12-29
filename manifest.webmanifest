@@ -1,6 +1,6 @@
 {
-  "name": "Safety check-in prototype",
-  "short_name": "Check-in",
+  "name": "Deadman's Switch prototype",
+  "short_name": "Deadman's",
   "description": "A demonstration only. It sends nothing and calls nobody.",
   "id": "./",
   "start_url": "./",

@@ -1,6 +1,6 @@
-# Safety check-in prototype
+# Deadman's Switch prototype
 
-A clickable prototype of a safety check-in app. It is a demonstration only: it sends no messages, calls nobody and uploads no files. Everything you enter stays in your browser until you press **Start again and clear everything**. All people and details are made up.
+A clickable prototype of Deadman's Switch, a check-in app: if you miss a check-in, the people you trust are told. It is a demonstration only: it sends no messages, calls nobody and uploads no files. Everything you enter stays in your browser until you press **Start again and clear everything**. All people and details are made up.
 
 ## Host it on GitHub Pages
 
