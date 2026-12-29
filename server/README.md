@@ -13,6 +13,6 @@ Each person has their own sign-in code and PIN. A contact is added only when the
 
 `npm install`, then `npm test`. `npm run build` writes `dist/worker.js`.
 
-It runs on a Cloudflare Worker with a D1 database bound as `DB`, a one minute cron trigger, and two secrets: `APP_SECRET` (random text) and `VAPID_KEY` (a P-256 private key as JSON). Sign-in and invitation codes are stored only as keyed hashes. For a new install, put the first code's hash in the `meta` table as `code`. Emergency details, notes and trip plans are encrypted with a key made from `APP_SECRET`, and a contact's page gets them only during an alert. Keep keys, codes, names and phone numbers out of this repository.
+It runs on a Cloudflare Worker with a D1 database bound as `DB`, a one minute cron trigger, and two secrets: `APP_SECRET` (random text) and `VAPID_KEY` (a P-256 private key as JSON). Sign-in and invitation codes are stored only as keyed hashes. For a new install, put the first code's hash in the `meta` table as `code`. Emergency details (with an optional mobile number for the Call button), notes and trip plans are encrypted with a key made from `APP_SECRET`, and a contact's page gets them only during an alert. Keep keys, codes, names and phone numbers out of this repository.
 
 Messages can be up to a minute late because the timer runs once a minute. If a message fails it is tried again for two hours.
