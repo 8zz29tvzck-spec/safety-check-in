@@ -1,5 +1,10 @@
 const $ = id => document.getElementById(id), show = (el, yes) => { el.hidden = !yes; };
 let busy = false, last = '';
+// Text follows the phone's own size, and "Larger text" if it is on in the app.
+{
+  const el = document.documentElement, n = Math.min(28, parseFloat(getComputedStyle(el).fontSize) * (localStorage.large === '1' ? 1.25 : 1));
+  el.style.fontSize = `${n}px`; el.classList.toggle('big', n > 20.5);
+}
 async function api(body) {
   let res;
   const headers = { 'x-link': location.hash.slice(1) };
@@ -18,20 +23,24 @@ function draw(d) {
   show($('loading'), false); show($('page'), true);
   const when = ms => new Intl.DateTimeFormat('en-AU', { timeZone: d.zone, weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(ms).replace(/\u202f/g, ' ');
   const mine = d.handling === 'you', other = d.handling && !mine;
-  show($('tag'), d.live && !d.handling);
+  document.body.classList.toggle('night', d.live); $('door').classList.toggle('lit', !!d.clear && !d.live); document.querySelector('meta[name=theme-color]').content = d.live ? '#1A2247' : '#CDE8E4';
   $('testNote').textContent = d.test ? `${d.name} is running a test. Nothing is wrong.` : 'This is what your pretend contact would see.'; show($('testNote'), !!d.live && (d.test || d.pretend));
-  $('title').textContent = !d.live ? (d.pausedUntil ? `${d.name} has paused check-ins` : 'This alert has ended') : mine ? 'You are handling this' : other ? `${d.handling} is handling this` : d.sos ? `${d.name} asked for help` : d.timer ? `${d.name} didn't end a timer` : `${d.name} missed a check-in`;
-  $('detail').textContent = !d.live ? (d.canUndo ? `You confirmed ${d.name} is safe. You can undo this for 30 minutes.` : d.pausedUntil ? `There will be no alerts until ${when(d.pausedUntil)}.` : 'There is nothing more to do.')
+  $('title').textContent = !d.live ? (d.pausedUntil ? `${d.name} has paused check-ins` : d.clear ? `${d.name} is safe` : 'This alert has ended') : mine ? 'You are handling this' : other ? `${d.handling} is handling this` : d.sos ? `${d.name} asked for help` : d.timer ? `${d.name} didn't end a timer` : `${d.name} missed a check-in`;
+  $('detail').textContent = !d.live ? (d.canUndo ? `You confirmed ${d.name} is safe. You can undo this for 30 minutes.` : d.pausedUntil ? `There will be no alerts until ${when(d.pausedUntil)}.` : d.clear ? `${d.clear.text.replace(/\.$/, '')}, ${when(d.clear.at)}. There is nothing more to do.` : 'There is nothing more to do.')
     : mine ? 'We will ask you for an update in a while.' : other ? 'You can still confirm if you know they are safe.' : `${d.you}, we tried ${d.name} and got no answer.${d.cant ? ' You said you can\'t help. You can change your mind.' : ''}`;
   if (d.live && d.sos && !d.handling && !d.cant) $('detail').textContent = `${d.you}, they asked for help ${ago(now - d.dueAt)}.`;
   document.querySelectorAll('.who').forEach(e => { e.textContent = d.name; });
   $('handle').textContent = mine ? 'Still trying to reach them' : 'I\'m handling it';
   $('safe').textContent = `${d.name} is safe`; $('safeTitle').textContent = `Have you seen or spoken to ${d.name}?`;
-  show($('live'), d.live); show($('handle'), !other); show($('cant'), !other && !d.cant); show($('undo'), d.canUndo); show($('mine'), mine);
+  show($('live'), d.live); show($('reply'), d.live); show($('handle'), !other); show($('cant'), !other && !d.cant); show($('undo'), d.canUndo); show($('mine'), mine);
   if (!d.live) return;
+  const phone = d.phone.replace(/[^+\d]/g, ''); show($('call'), phone.length > 2); $('call').href = `tel:${phone}`; $('call').textContent = `Call ${d.name}`;
+  const steps = d.sos ? [`Call ${d.name} now. They asked for help, so treat this as real.`, 'If you can\'t reach them, go to them or send someone nearby, if it is safe.', 'If they are in danger, or you strongly suspect it, call 000. This app does not call for you.']
+    : [`Call ${d.name}. A missed ${d.timer ? 'timer' : 'check-in'} may be a mistake.`, 'If there is no answer, ask someone nearby to look, or go yourself if it is safe.', 'If they are in danger, or you strongly suspect it, call 000 and ask for police. This app does not call for you.'];
+  $('steps').replaceChildren(...steps.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
   show($('noteBox'), !!(d.plan || d.note));
   $('noteHead').textContent = d.plan ? `${d.name}'s plan` : d.note ? `${d.name}'s note, ${when(d.note.at)}` : ''; $('note').textContent = d.plan ? [d.plan, d.more].filter(Boolean).join('. ') : d.note?.text || '';
-  const facts = [[d.sos ? 'Asked for help' : d.timer ? 'Timer ended' : 'Missed', `${when(d.dueAt)}, ${ago(now - d.dueAt)}`], ['Last check-in', d.last ? when(d.last) : 'None yet'], ['App last opened', d.seen ? when(d.seen) : ''], ['Address', d.addr], ['Medical notes', d.med], ['Getting in', d.access], ['Needs care', d.care]].filter(f => f[1]);
+  const facts = [['Phone', d.phone], [d.sos ? 'Asked for help' : d.timer ? 'Timer ended' : 'Missed', `${when(d.dueAt)}, ${ago(now - d.dueAt)}`], ['Last check-in', d.last ? when(d.last) : 'None yet'], ['App last opened', d.seen ? when(d.seen) : ''], ['Address', d.addr], ['Medical notes', d.med], ['Getting in', d.access], ['Needs care', d.care]].filter(f => f[1]);
   $('facts').replaceChildren(...facts.map(f => row(...f)));
   $('updates').replaceChildren(...d.updates.map(t => { const b = document.createElement('button'); b.type = 'button'; b.className = 'card'; b.textContent = t; b.onclick = () => act({ action: 'news', news: t }, `Sent: ${t}.`); return b; }));
   const n = d.name; $('script').textContent = `I'm worried about ${n}. ${d.sos ? `${n} used a safety app to ask for help ${ago(now - d.dueAt)}.` : `${n} ${d.timer ? 'did not end a safety timer' : 'missed a safety check-in'} due ${ago(now - d.dueAt)} and isn't answering.`}${d.last ? ` The last check-in was ${when(d.last)}.` : ''}${d.addr ? ` The address is ${d.addr}.` : ''}${d.med ? ` Medical notes: ${d.med}.` : ''}${d.plan ? ` The plan was: ${d.plan}.` : ''}`;

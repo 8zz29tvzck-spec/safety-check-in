@@ -1,5 +1,41 @@
-body{margin:0;background:#1F3F63;overflow-wrap:anywhere}
+body{margin:0;background:#0C3B39;overflow-wrap:anywhere}
 h1,h2,p{text-wrap:pretty}
-button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #14263B;outline-offset:2px;box-shadow:0 0 0 8px #fff}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #0E3130;outline-offset:2px;box-shadow:0 0 0 8px #fff}
 h2:focus{outline:none}
 button:hover{filter:brightness(.94)}button:active{filter:brightness(.86)}
+/* Porch light: a lit door when all is well, a dark one at night after a missed check-in. */
+.screen{--sky:#CDE8E4;--on-sky:#0E3130;--wall:#0F4F4C;--pane:#1C6461;--frame:#F4FBF9;--bars:#5E9A95;min-height:100%;display:flex;flex-direction:column;background:var(--wall);font-family:Figtree,system-ui,sans-serif}
+.night{--sky:#1A2247;--on-sky:#fff;--wall:#0C1230;--pane:#1A2247;--frame:#56619A;--bars:#56619A}
+.last{--sky:#7D1B16;--wall:#3D0F0D;--pane:#5E1713;--frame:#C9756E;--bars:#A5524C}
+.sky{background:var(--sky);color:var(--on-sky);padding:28px 22px 12px;display:flex;flex-direction:column;gap:14px}
+.sky.bare{padding:0;min-height:110px}
+.roof{display:block;width:100%;height:auto;background:var(--sky);margin-bottom:-1px;flex:none}
+.roof path{fill:var(--wall)}
+.wall{background:var(--wall);color:#fff;padding:0 20px 24px;display:flex;flex-direction:column;gap:14px}
+.wall.slim{padding-bottom:0}
+.body{background:#fff;flex:1;padding:24px 22px;display:flex;flex-direction:column;gap:18px}
+.door{align-self:center;box-sizing:border-box;position:relative;width:204px;height:188px;margin:-30px 0 9px;padding:0;border:0;border-radius:102px 102px 12px 12px;background:var(--pane);color:#fff;box-shadow:0 0 0 7px var(--frame);overflow:hidden;flex:none;font:inherit}
+.door.lit{background:#FFCB45;color:#0E3130;--bars:#DC9C16;--frame:#F4FBF9}
+.door b{position:absolute;inset:100px 0 0;display:grid;place-content:center;text-align:center;font-size:42px;line-height:1.05;font-weight:800;letter-spacing:-.01em}
+.door b.less{font-size:34px}
+.door small{font-size:15px;font-weight:500;letter-spacing:0;line-height:1.25;padding:0 10px}
+.count{font-size:46px;font-variant-numeric:tabular-nums}
+.fan{position:absolute;left:0;top:4px;width:100%}
+.fan path{fill:none;stroke:var(--bars);stroke-width:4}
+.tick{position:absolute;left:50%;bottom:8px;width:76px;transform:translateX(-50%)}
+.tick path{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.door.small{width:92px;height:84px;border-radius:46px 46px 0 0;margin:-22px 0 0;box-shadow:0 0 0 5px var(--frame);clip-path:inset(-5px -5px 0)}
+.small .fan path{stroke-width:6}
+button.door,.b,.trio button{cursor:pointer}
+.b{min-height:52px;width:100%;border:2px solid transparent;border-radius:14px;padding:10px 16px;font:600 17px Figtree,system-ui,sans-serif}
+.ok{background:#FFCB45;color:#0E3130}.big{min-height:66px;font-size:20px}
+.act{background:#0F5A56;color:#fff}.white{background:#fff;color:#0F5A56}
+.help{background:#fff;color:#A3231C}
+.ghost{background:transparent;color:#fff;border-color:#9FC2BE}.night .ghost{border-color:#A9B1D6}.last .ghost{border-color:#E3B3AF}
+.trio{display:flex;gap:10px}.trio:empty{display:none}
+.trio button{flex:1;min-width:0;min-height:68px;border:0;border-radius:14px;background:#1C6461;color:#fff;font:600 15px Figtree,system-ui,sans-serif;padding:8px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.ic{width:24px;height:24px;flex:none}
+.ic path{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.wall>button:focus-visible,.trio button:focus-visible{outline-color:#fff;box-shadow:none}
+.wall>.door:focus-visible{outline:4px solid #fff;outline-offset:9px;box-shadow:0 0 0 7px var(--frame)}
+.trio:empty:first-child+.b{margin-top:18px}

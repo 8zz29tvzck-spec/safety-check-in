@@ -84,6 +84,7 @@ test('checking in during an alert needs the PIN, then everyone is told', async (
   assert.equal((await act('checkIn', { pin: PIN })).d.main.phase, 'wait');
   assert.deepEqual(titles(), ['TEST, app message to Kim: All clear', 'TEST, text to Jordan: All clear']);
   assert.equal((await call('/api/contact', null, link(h))).d.live, false);
+  const ended = (await call('/api/contact', null, link(h))).d.clear; assert.equal(ended.text, 'Alex has checked in and is safe.'); assert.equal(ended.at, now);
   assert.equal((await call('/api/contact', { action: 'safe' }, link(h))).status, 409);
 });
 test('a failed message is tried again until it gets through, and only once', async () => {
@@ -102,8 +103,9 @@ test('messages wait when a phone is no longer registered, and go when it is back
 test('"safe" can be undone from the same link', async () => {
   const kim = link(got.find(g => /to Kim/.test(g.title))); 
   let r = await call('/api/contact', { action: 'safe' }, kim); assert.deepEqual([r.d.live, r.d.canUndo], [false, true]);
-  r = await call('/api/contact', { action: 'undo' }, kim); assert.deepEqual([r.d.live, r.d.handling], [true, 'you']);
+  r = await call('/api/contact', { action: 'undo' }, kim); assert.deepEqual([r.d.live, r.d.handling], [true, 'you']); assert.equal(r.d.clear, undefined);
   assert.equal((await act('checkIn', { pin: PIN })).d.main.phase, 'wait');
+  assert.match((await call('/api/contact', null, kim)).d.clear.text, /checked in/);
 });
 test('two actions at once cannot both win', async () => {
   const r = await Promise.all([act('sos'), act('sos'), act('sos')]); assert.equal(r.filter(x => x.status === 200).length, 1);
@@ -135,12 +137,15 @@ test('a timer runs beside the usual check-ins, and its plan is shown only during
   r = await call('/api/contact', null, link(g)); assert.equal(r.d.live, false); assert.equal(r.d.plan, undefined);
 });
 test('private details are encrypted, and a contact sees them only during an alert', async () => {
-  const made = { addr: '14 Sample Street', med: 'Asthma', access: 'Key at unit 4', care: 'Biscuit the cat' }; await call('/api/details', { ...made, other: 'x' });
+  const made = { addr: '14 Sample Street', med: 'Asthma', access: 'Key at unit 4', care: 'Biscuit the cat', phone: '0400 000 000' }; await call('/api/details', { ...made, other: 'x' });
   await call('/api/note', { text: 'Walking to the shops' }); const raw = await db.prepare('SELECT details FROM people WHERE id = 1').first('details'); assert.doesNotMatch(raw, /Sample|Asthma|shops/);
   got = []; await act('sos'); const g = got[0]; let r = await call('/api/contact', null, link(g));
   for (const k in made) assert.equal(r.d[k], made[k]); assert.equal(r.d.note.text, 'Walking to the shops'); assert.ok(r.d.seen);
   const d = (await act('checkIn', { pin: PIN })).d; assert.equal(d.details.note, undefined); assert.equal(d.details.addr, made.addr);
-  r = await call('/api/contact', null, link(g)); assert.equal(r.d.addr, undefined);
+  r = await call('/api/contact', null, link(g)); assert.equal(r.d.addr, undefined); assert.equal(r.d.phone, undefined);
+  // An old link never says someone is safe while a newer alert is on, or a day later.
+  assert.match(r.d.clear.text, /is safe/); await act('sos'); assert.equal((await call('/api/contact', null, link(g))).d.clear, undefined); await act('checkIn', { pin: PIN });
+  const t = now; assert.ok((await call('/api/contact', null, link(g))).d.clear); await setNow(t + 1441 * MIN); assert.equal((await call('/api/contact', null, link(g))).d.clear, undefined); await setNow(t);
 });
 test('schedule, method, contacts and PIN changes need the PIN', async () => {
   for (const [a, b] of [['settings', { time: '08:00', grace: 15 }], ['contacts', { list: [{ name: 'Ann' }] }], ['method', { method: 'pin' }], ['pause', { hours: 4 }]]) assert.deepEqual((await act(a, b)).d, { needsPin: true });
