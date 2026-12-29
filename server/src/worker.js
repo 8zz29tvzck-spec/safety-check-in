@@ -10,7 +10,7 @@ import sw from './sw.client.js';
 
 const MOST_PEOPLE = 10, INVITE_DAYS = 7;
 const MIN = 60000, KEEP_TRYING = 120 * MIN, SITE = 'https://8zz29tvzck-spec.github.io';
-const MANIFEST = JSON.stringify({ name: 'Check-in private test', short_name: 'Check-in test', id: '/', start_url: '/', scope: '/', display: 'standalone', background_color: '#1F3F63', theme_color: '#1F3F63', icons: [192, 512].map(n => ({ src: `${SITE}/safety-check-in/icons/${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) });
+const MANIFEST = JSON.stringify({ name: 'Check-in private test', short_name: 'Check-in test', id: '/', start_url: '/', scope: '/', display: 'standalone', background_color: '#CDE8E4', theme_color: '#CDE8E4', icons: [192, 512].map(n => ({ src: `${SITE}/safety-check-in/icons/${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) });
 const FILES = { '/': [app, 'text/html'], '/join': [app, 'text/html'], '/c': [contact, 'text/html'], '/style.css': [css, 'text/css'], '/app.js': [appJs, 'text/javascript'], '/contact.js': [contactJs, 'text/javascript'], '/sw.js': [sw, 'text/javascript'], '/manifest.webmanifest': [MANIFEST, 'application/manifest+json'] };
 const HEADERS = {
   'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex',
@@ -58,7 +58,7 @@ const findCode = (env, code, now) => tryLock(env, 'code', now, 20, async () => {
 }, 'That code is not right, or it has run out.');
 
 // Emergency details, notes and trip plans are encrypted before they are saved.
-const LIMITS = { addr: 160, med: 300, access: 200, care: 300 };
+const LIMITS = { phone: 20, addr: 160, med: 300, access: 200, care: 300 };
 const vault = async env => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`details:${env.APP_SECRET}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
 async function readDetails(env, id) {
   const saved = JSON.parse(await env.DB.prepare('SELECT details FROM people WHERE id = ?').bind(id).first('details') || 'null');
@@ -344,13 +344,19 @@ async function contactView(env, req, b, now) {
   if (!row) throw new Problem('This alert has ended.', 404);
   const s = row.state, t = trackOf(s, r), live = !!t && t.run === r && isLive(t) && t.told.includes(at), you = s.contacts[at]?.name || '';
   const out = { now, name: s.name, you, live, zone: s.tz, canUndo: !live && !!t && t.undo?.by === at && t.undo.state.run === r && t.undo.until > now, pausedUntil: s.phase === 'paused' && s.run === r ? s.pausedUntil : 0 };
-  if (!live) return out;
+  if (!live) {
+    // Why it ended, from the last all clear sent for this alert. Undoing one replaces it.
+    // Left out after a day, or if they have missed something since, so an old link never says they are safe now.
+    if ([s, s.side].some(x => x && (isLive(x) || ['late', 'last'].includes(x.phase)))) return out;
+    const end = await env.DB.prepare("SELECT kind, body, created FROM outbox WHERE owner = ? AND run = ? AND kind IN ('clear', 'clearBy', 'reopened') ORDER BY id DESC LIMIT 1").bind(owner, r).first();
+    return end && end.kind !== 'reopened' && now - end.created < 1440 * MIN ? { ...out, clear: { text: end.body, at: end.created } } : out;
+  }
   // Private details are sent only while this contact has an active alert.
   const d = await readDetails(env, owner), seen = await env.DB.prepare('SELECT seen FROM people WHERE id = ?').bind(owner).first('seen');
   return {
     ...out, test: !!t.quick, pretend: !s.contacts[at].user, sos: t.sos, timer: !!t.timer, dueAt: t.due, updates: UPDATES, last: s.last || 0, seen,
     handling: t.phase === 'handling' ? (t.handler === at ? 'you' : s.contacts[t.handler].name) : '', cant: t.cant.includes(at),
-    addr: d.addr || '', med: d.med || '', access: d.access || '', care: d.care || '', note: d.note || null, plan: t.timer ? d.plan || '' : '', more: t.timer ? d.more || '' : ''
+    phone: d.phone || '', addr: d.addr || '', med: d.med || '', access: d.access || '', care: d.care || '', note: d.note || null, plan: t.timer ? d.plan || '' : '', more: t.timer ? d.more || '' : ''
   };
 }
 
