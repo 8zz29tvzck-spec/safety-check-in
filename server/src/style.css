@@ -10,6 +10,10 @@ body.last{--sky:#7D1B16;--wall:#3D0F0D;--pane:#5E1713;--frame:#C9756E;--bars:#A5
 header{background:var(--sky);color:var(--on-sky);padding:calc(env(safe-area-inset-top) + 10px) 22px 10px;display:flex;align-items:center;gap:14px;width:100%;max-width:520px;margin:0 auto;min-height:calc(env(safe-area-inset-top) + 48px)}
 header p{margin-left:auto;font-size:.875rem;font-weight:600;text-align:right}
 header span{font-weight:400}
+#name{font-weight:750;letter-spacing:-.01em;flex:none}
+.big header:has(#name:not([hidden])){flex-wrap:wrap;gap:0 14px}
+.big #name:not([hidden])~p{margin-left:0;text-align:left;flex:1 0 100%}
+@media (max-width:359px){header:has(#name:not([hidden])){flex-wrap:wrap;gap:0 14px}#name:not([hidden])~p{margin-left:0;text-align:left;flex:1 0 100%}}
 #back,#home{width:auto;min-height:44px;margin:-8px 0 -8px -8px;padding:0 10px 0 0;border:0;background:none;color:inherit;display:flex;align-items:center;gap:2px;font-size:1rem;font-weight:600;flex:none;text-decoration:none}
 main{flex:1;display:flex;flex-direction:column;width:100%;max-width:520px;margin:0 auto}
 #screen,#page{flex:1}

@@ -10,7 +10,7 @@ import sw from './sw.client.js';
 
 const MOST_PEOPLE = 10, INVITE_DAYS = 7;
 const MIN = 60000, KEEP_TRYING = 120 * MIN, SITE = 'https://8zz29tvzck-spec.github.io';
-const MANIFEST = JSON.stringify({ name: 'Check-in private test', short_name: 'Check-in test', id: '/', start_url: '/', scope: '/', display: 'standalone', background_color: '#CDE8E4', theme_color: '#CDE8E4', icons: [192, 512].map(n => ({ src: `${SITE}/safety-check-in/icons/${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) });
+const MANIFEST = JSON.stringify({ name: 'Deadman\'s Switch private test', short_name: 'Deadman\'s', id: '/', start_url: '/', scope: '/', display: 'standalone', background_color: '#CDE8E4', theme_color: '#CDE8E4', icons: [192, 512].map(n => ({ src: `${SITE}/safety-check-in/icons/${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) });
 const FILES = { '/': [app, 'text/html'], '/join': [app, 'text/html'], '/c': [contact, 'text/html'], '/style.css': [css, 'text/css'], '/app.js': [appJs, 'text/javascript'], '/contact.js': [contactJs, 'text/javascript'], '/sw.js': [sw, 'text/javascript'], '/manifest.webmanifest': [MANIFEST, 'application/manifest+json'] };
 const HEADERS = {
   'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex',

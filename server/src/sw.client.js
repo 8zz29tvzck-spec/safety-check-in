@@ -3,7 +3,7 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let m = {};
   try { m = e.data.json(); } catch { /* shown as a general message */ }
-  e.waitUntil(self.registration.showNotification(m.title || 'Check-in', { body: m.body || 'Open the app to see your check-in.', tag: `m${m.id}`, data: { link: m.link || '/' }, icon: 'https://8zz29tvzck-spec.github.io/safety-check-in/icons/192.png' }));
+  e.waitUntil(self.registration.showNotification(m.title || 'Deadman\'s Switch', { body: m.body || 'Open the app to see your check-in.', tag: `m${m.id}`, data: { link: m.link || '/' }, icon: 'https://8zz29tvzck-spec.github.io/safety-check-in/icons/192.png' }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
