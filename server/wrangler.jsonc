@@ -9,7 +9,14 @@
   "workers_dev": true,
   "preview_urls": false,
   "triggers": { "crons": ["* * * * *"] },
-  "d1_databases": [{ "binding": "DB", "database_name": "check-in-test", "database_id": "19de4402-37cc-4b6e-ab64-7c5e73c5ad2e", "migrations_dir": "migrations" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "check-in-test",
+      "database_id": "19de4402-37cc-4b6e-ab64-7c5e73c5ad2e",
+      "migrations_dir": "migrations"
+    }
+  ],
   "secrets": { "required": ["APP_SECRET", "VAPID_KEY"] },
   // Errors are kept for a few days. Requests aren't recorded, because a contact's link is one of their headers.
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
@@ -17,7 +24,14 @@
     // A separate copy for trying changes, with its own database, secrets and people. It doesn't exist until someone follows "Set up a new copy" in README.md.
     "staging": {
       "name": "check-in-staging",
-      "d1_databases": [{ "binding": "DB", "database_name": "check-in-staging", "database_id": "PASTE-THE-ID-HERE", "migrations_dir": "migrations" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "check-in-staging",
+          "database_id": "PASTE-THE-ID-HERE",
+          "migrations_dir": "migrations"
+        }
+      ],
       "secrets": { "required": ["APP_SECRET", "VAPID_KEY"] }
     }
   }
