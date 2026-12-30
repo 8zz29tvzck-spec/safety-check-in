@@ -61,7 +61,7 @@ describe('small screens and large text', { concurrency: 2 }, () => {
       await r.minutes(10); const link = (await p.api('status')).messages.find(m => m.link !== '/').link, c = await open(r, phone); await c.show(link);
       await onScreen(c, 'I\'m handling it');
       // Only pretend contacts get the note, which takes the room Call has on a small phone.
-      await c.addStyleTag({ content: '#testNote{display:none!important}' }); await onScreen(c, 'Call Christopher', c.locator('#call'));
+      await c.locator('#testNote').evaluate(el => { el.style.display = 'none'; }); await onScreen(c, 'Call Christopher', c.locator('#call'));
       assert.deepEqual(await faults(c), [], 'contact');
       await c.getByRole('button', { name: 'Christopher is safe' }).click(); assert.deepEqual(await faults(c), [], 'are they safe');
       await c.getByRole('button', { name: 'Not yet, keep the alert on' }).click();
