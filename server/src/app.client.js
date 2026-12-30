@@ -91,7 +91,7 @@ function focusTop() { scrollTo(0, 0); $('screen').querySelector('h1')?.focus({ p
 
 const checkIn = () => { const wasLive = d.main.live || d.timer?.live, told = and([...new Set([...d.main.told, ...(d.timer?.told || [])].map(t => t.name))]); act('checkIn', {}, '', 'done').then(ok => { if (ok) { form.told = wasLive ? told : ''; draw(); } }); };
 // Opens the phone's own Messages app. The user chooses who gets it and taps Send.
-const ownText = () => { location.href = `sms:?&body=${encodeURIComponent('TEST from Deadman\'s Switch, my check-in app: I need help. Please call me now.')}`; };
+const ownText = () => { location.href = `sms:?&body=${encodeURIComponent('TEST from If I Go Quiet, my check-in app: I need help. Please call me now.')}`; };
 const cover = first => first ? `If you miss it, we alert ${first}${d.contacts.length > 1 ? ` first, then ${and(d.contacts.slice(1).map(c => c.name))}` : ''}.` : 'If you miss it, nobody is told. You have no contacts yet.';
 const firstHow = c => c.user ? `notify ${c.name}, then again if it isn't opened in ${d.timing.textAfter} minutes` : c.app ? `notify ${c.name} in the app, then text if it isn't opened in ${d.timing.textAfter} minutes` : `text ${c.name}`;
 const real = () => d.contacts.filter(c => c.user), pretend = () => d.contacts.filter(c => !c.user), unready = () => real().filter(c => !c.ready), isAre = l => `${and(l.map(c => c.name))} ${l.length > 1 ? 'are' : 'is'}`;
@@ -116,7 +116,7 @@ const invitation = (yes, no) => [H(`${form.from} wants you to be their safety co
   rows([['If something may be wrong', `You get a notification when ${form.from} misses a check-in or asks for help.`], ['What you do', `Try to reach them, then say what you found. You decide whether to call 000. This app never does.`], ['What you see', 'Details they chose to share, such as an address. Only during an alert.'], ['What we keep about you', `Your first name, a PIN and what your phone needs to receive notifications. ${form.from} sees your name, your replies and whether your notifications are on.`], ['Changing your mind', 'You can stop at any time in the app.']], 'stack'),
   box('peach', T('This is a private test. Don\'t rely on it in an emergency.')), btn('Accept', yes, 'main'), btn('No thanks', no)];
 const copy = async (text, said) => { try { await navigator.clipboard.writeText(text); say(said); } catch { say('', 'That could not be copied. Press and hold the code to copy it.'); } };
-const installSteps = () => h('ol', null, ['Tap the Share button in Safari.', 'Choose Add to Home Screen, then Add.', 'Open Deadman\'s from your Home Screen.'].map(t => h('li', null, t)));
+const installSteps = () => h('ol', null, ['Tap the Share button in Safari.', 'Choose Add to Home Screen, then Add.', 'Open If I Go Quiet from your Home Screen.'].map(t => h('li', null, t)));
 const names = { handling: 'Handling it', cant: 'Can\'t help', opened: 'Opened the alert', told: 'Alerted, not opened yet' };
 
 const screens = {
@@ -198,7 +198,7 @@ const screens = {
   },
   invite: () => {
     if (invited && form.made) {
-      const url = location.origin + invited.path, text = `Will you be my safety contact on Deadman's Switch, a check-in app? If I miss a check-in, it asks you to see if I'm OK. This link explains it, and you can say no. Your code is ${invited.code}.`;
+      const url = location.origin + invited.path, text = `Will you be my safety contact on If I Go Quiet, a check-in app? If I miss a check-in, it asks you to see if I'm OK. This link explains it, and you can say no. Your code is ${invited.code}.`;
       return [H(`Send this to ${invited.name}`), P('We don\'t contact them. You send it yourself, and they can say yes or no.'), box('blue', lab('Their code'), h('p', { cls: 'code' }, invited.code), P('It works once and runs out in 7 days. We can\'t show it again.')), navigator.share ? btn('Share the invitation', () => navigator.share({ text, url }).catch(() => {}), 'main') : '', btn('Copy the invitation', () => copy(`${text} ${url}`, 'Invitation copied.'), navigator.share ? '' : 'main'), T(`${invited.name} gets no alerts until they accept and finish setting up.`), btn('Done', () => go('contacts'))];
     }
     return [H('Invite a contact'), P('Choose someone you trust who can check on you.'), field('Their first name', 'who', { maxlength: 20 }), btn('Make an invitation', () => send('invite', { name: form.who }).then(ok => { if (ok) { form.made = true; draw(); focusTop(); } }), 'main'), btn('Cancel', () => go('contacts'))];
@@ -226,7 +226,7 @@ const screens = {
 const graces = () => pick([[15, '15 min'], [30, '30 min'], [60, '1 hour']], +form.grace, v => { form.grace = v; }, 'chips');
 const sent = m => m.status === 'sent' ? `Sent ${low(when(m.sent_at))}` : m.status === 'failed' ? 'Could not be sent' : m.tries ? `Not sent yet, tried ${m.tries} ${m.tries === 1 ? 'time' : 'times'}. Still trying` : 'Sending';
 const pushCan = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-const pushBox = () => { const blocked = pushCan() && Notification.permission === 'denied'; return box('peach', lab('Notifications are off'), T(!pushCan() ? 'This browser can\'t receive the messages. Open the app from your Home Screen.' : blocked ? 'Turn them on for Deadman\'s in your phone\'s Settings. It may be listed there as Check-in test.' : 'No warning or test message can reach you.'), pushCan() && !blocked && btn('Turn on notifications', turnOn, 'main')); };
+const pushBox = () => { const blocked = pushCan() && Notification.permission === 'denied'; return box('peach', lab('Notifications are off'), T(!pushCan() ? 'This browser can\'t receive the messages. Open the app from your Home Screen.' : blocked ? 'Turn them on for If I Go Quiet in your phone\'s Settings. It may be listed there as Deadman\'s or Check-in test.' : 'No warning or test message can reach you.'), pushCan() && !blocked && btn('Turn on notifications', turnOn, 'main')); };
 const staleBox = () => d.lastRun && now() - d.lastRun > 200000 && box('peach', lab('The timer has stopped'), T('The server has not run its checks for a few minutes. Don\'t rely on this test until this message goes.'));
 
 const codeText = c => { const x = String(c).toUpperCase().replace(/[^A-Z0-9]/g, ''); return `${x.slice(0, 5)}-${x.slice(5)}`; };

@@ -1,4 +1,4 @@
-# Deadman's Switch alert server, private test
+# If I Go Quiet alert server, private test
 
 Runs the real timers and alert rules for a small group (up to 10 people). Alerts go out as phone notifications. It sends no texts, makes no calls and never contacts emergency services.
 
