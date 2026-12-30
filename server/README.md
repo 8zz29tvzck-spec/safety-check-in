@@ -9,10 +9,12 @@ Each person has their own sign-in code and PIN. A contact is added only when the
 - `src/worker.js`: saves the state, sends the messages, serves the pages. A timer runs it every minute.
 - `src/push.js`: encrypts and signs phone notifications.
 - `src/app.*`, `src/contact.*`: the check-in screen and the page a contact sees.
-- `schema.sql`: the database. `migrate.sql` moves the first, one person version to it.
+- `schema.sql`: the database for a new install. `migrate.sql` moves the first, one person version to accounts. `migrate-2-phones.sql` lets people see and sign out their phones. Run a migration once, just before the new Worker goes live. The Worker before `migrate-2-phones.sql` keeps working after it.
 
-`npm install`, then `npm test`. `npm run build` writes `dist/worker.js`.
+`npm ci`, then `npm test` for the rules and the server, and `npm run e2e` for the screens in a real browser (the first time, run `npx playwright install chromium`). `npm run build` writes `dist/worker.js`. All of these run on every pull request.
 
 It runs on a Cloudflare Worker with a D1 database bound as `DB`, a one minute cron trigger, and two secrets: `APP_SECRET` (random text) and `VAPID_KEY` (a P-256 private key as JSON). Sign-in and invitation codes are stored only as keyed hashes. For a new install, put the first code's hash in the `meta` table as `code`. Emergency details (with an optional mobile number for the Call button), notes and trip plans are encrypted with a key made from `APP_SECRET`, and a contact's page gets them only during an alert. Keep keys, codes, names and phone numbers out of this repository.
+
+A quick test ends by itself after 15 minutes, and the usual check-ins come back as they were. Each change the app makes carries a `key`, so sending it again changes nothing.
 
 Messages can be up to a minute late because the timer runs once a minute. If a message fails it is tried again for two hours.

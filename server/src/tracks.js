@@ -118,7 +118,8 @@ export const actions = {
   },
   addTime: (s, now) => running(s) ? onSide(s, t => one.postpone(t, now, { minutes: 30 })) : { error: 'No timer is running.' },
   quickTest: (s, now) => running(s) ? { error: 'End your timer first, then start a quick test.' } : one.quickTest(s, now),
-  sos: (s, now) => anyLive(s) ? { error: 'Your contacts have already been alerted.' } : one.sos(s, now),
+  // A call for help joins an alert that is already on, so contacts deal with one thing.
+  sos: (s, now) => !isLive(s) && s.side && isLive(s.side) ? onSide(s, t => one.sos(t, now)) : one.sos(s, now),
   pause: (s, now, b) => anyLive(s) ? { error: 'An alert is active. Check in first.' } : one.pause(s, now, b),
   // Pretend contacts can be typed in. Real ones join by accepting an invitation, so here they can only be moved or removed.
   contacts(s, now, { list }) {

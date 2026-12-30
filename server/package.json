@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node --test test/*.test.js"
+    "test": "node build.mjs && node --test test/*.test.js",
+    "e2e": "node build.mjs && node --test test/e2e/*.test.js"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
     "http_ece": "^1.2.3",
-    "miniflare": "^4.20260730.0"
+    "miniflare": "^4.20260730.0",
+    "playwright": "^1.63.0"
   }
 }
