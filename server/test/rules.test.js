@@ -100,3 +100,19 @@ test('texts leave room for a link in one part', () => {
   let st = s; for (let t = s.due; t < s.due + 90 * MIN; t += MIN) { const o = advance(st, t); st = o.state; seen.push(...o.messages.filter(m => m.to === 'contact')); }
   assert.ok(seen.length); for (const m of seen) assert.ok(`${m.title}. ${m.body}`.length <= 120, m.title);
 });
+test('a quick test nobody answers ends by itself, and the real check-in comes back', () => {
+  let s = fresh(); const due = s.due; actions.quickTest(s, due - 300 * MIN);
+  const all = []; for (let t = due - 300 * MIN; t <= due + 60 * MIN; t += MIN) { const r = advance(s, t); s = r.state; all.push(...r.messages.map(m => ({ ...m, at: t }))); }
+  assert.ok(all.some(m => m.quick && m.kind === 'alert')); assert.equal(all.filter(m => m.kind === 'testOver' && m.to === 'user').length, 1);
+  assert.ok(all.filter(m => m.quick).every(m => m.at <= due - 280 * MIN)); assert.equal(all.find(m => m.kind === 'alert' && !m.quick).at, due + 30 * MIN);
+});
+test('a check-in that falls due during an unanswered quick test is not skipped', () => {
+  for (const contactEnds of [false, true]) {
+    let s = fresh(), done = false; const due = s.due; actions.quickTest(s, due - 3 * MIN);
+    const all = []; for (let t = due - 3 * MIN; t <= due + 90 * MIN; t += MIN) {
+      const r = advance(s, t); s = r.state; all.push(...r.messages.map(m => ({ ...m, at: t })));
+      if (contactEnds && !done && s.told.length) { done = true; assert.ok(!actions.contact(s, t, { i: s.told[0], action: 'safe' }).error); }
+    }
+    const real = all.find(m => m.kind === 'alert' && !m.quick); assert.ok(real, 'a real alert is sent'); assert.ok(all.some(m => m.kind === 'alarm' && !m.quick && m.at < real.at), 'after a real warning');
+  }
+});

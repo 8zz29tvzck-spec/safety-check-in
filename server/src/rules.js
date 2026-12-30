@@ -19,6 +19,7 @@ export const WORDS = {
   update: p => [`Any news about ${p.name}?`, 'Open to give an update, or we will alert the next contact.'],
   clear: p => ['All clear', `${p.name} has checked in and is safe.`],
   clearBy: p => ['All clear', `${p.who} has confirmed ${p.name} is safe.`],
+  testOver: p => ['The test is over', `${p.name}'s test has ended. Nothing is wrong.`],
   reopened: p => ['Alert active again', `The all clear for ${p.name} was a mistake. Open to respond.`],
   news: p => [`${p.who}: ${p.news}`, `An update about ${p.name}.`],
   paused: p => [`${p.name} paused check-ins`, `There will be no alerts until ${p.untilText}.`],
@@ -36,6 +37,7 @@ export const WORDS = {
   },
   // Used when the user is told what a contact did.
   user: {
+    testOver: () => ['Quick test ended', 'It stopped after 20 minutes. Your usual check-ins are back on.'],
     handling: p => [`${p.who} is handling it`, 'Check in with your PIN if you are OK.'],
     news: p => [`${p.who}: ${p.news}`, 'Check in with your PIN if you are OK.'],
     clearBy: p => [`${p.who} said you are safe`, 'The alert has ended.'],
@@ -108,7 +110,9 @@ function ask(s, i, kind, now, out) {
   out.messages.push(toContact(s, i, kind, {}, by));
   return by;
 }
-export const nextAt = s => Math.min(s.next || Infinity, ...s.texts.map(t => t.at));
+// A quick test ends by itself, so one that was forgotten never takes the place of a real check-in.
+const TEST_LASTS = 20 * MIN, testFrom = s => s.quickFrom || s.due - 2 * MIN, testEnds = s => s.quick ? testFrom(s) + TEST_LASTS : Infinity;
+export const nextAt = s => Math.min(s.next || Infinity, testEnds(s), ...s.texts.map(t => t.at));
 export function open(s, i) { s.texts = s.texts.filter(t => t.i !== i); if (!s.opened.includes(i)) s.opened.push(i); return { events: [`${s.contacts[i].name} opened the alert`] }; }
 export const unopened = (s, i) => !s.opened.includes(i) || s.texts.some(t => t.i === i);
 
@@ -136,6 +140,11 @@ function alertNext(s, now, out) {
 // busy: contacts are already dealing with another alert for this person, so a second one is not started.
 export function advance(state, now, busy = false) {
   const s = structuredClone(state), out = { messages: [], events: [] };
+  if (testEnds(s) <= now) {
+    out.cancel = { run: s.run };
+    resolve(s, now, 'testOver', '', out); out.messages.push(toUser(s, 'testOver')); out.events.push('Quick test ended by itself. Your usual check-ins are back on');
+    schedule(s, testFrom(s)); // Counted from when the test began, so a check-in that fell due meanwhile still asks for an answer.
+  }
   for (const t of s.texts.filter(t => t.at <= now)) {
     out.messages.push(toContact(s, t.i, t.kind, {}, 'text'));
     out.events.push(`${s.contacts[t.i].name} sent ${s.contacts[t.i].user ? 'a second notification, because the first' : 'a text, because the notification'} was not opened`);
@@ -193,7 +202,7 @@ export const actions = {
     if (!['wait', 'paused'].includes(s.phase) || s.quick) return { error: 'Check in first, then start a quick test.' };
     const t = TIMING.quick, cancel = { run: s.run };
     schedule(s, now);
-    Object.assign(s, { quick: true, due: now + 2 * MIN, next: now + (2 - t.remindBefore) * MIN });
+    Object.assign(s, { quick: true, quickFrom: now, due: now + 2 * MIN, next: now + (2 - t.remindBefore) * MIN });
     return { events: ['Quick test started'], cancel };
   },
   sos(s, now) {
@@ -270,7 +279,7 @@ export const actions = {
     } else if (action === 'safe') {
       const keep = structuredClone(Object.fromEntries(ALERT.map(k => [k, s[k]]))); resolve(s, now, 'clearBy', who, out, i); out.messages.push(toUser(s, 'clearBy', { who })); out.cancel = { run: s.run };
       out.events.push(`${who} said you are safe`);
-      schedule(s, s.quick || s.sos ? now : Math.max(now, s.due));
+      schedule(s, s.quick ? testFrom(s) : s.sos ? now : Math.max(now, s.due));
       s.undo = { by: i, until: now + 30 * MIN, state: keep };
     } else return { error: 'Unknown action.' };
     return out;

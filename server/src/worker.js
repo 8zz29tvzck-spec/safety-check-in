@@ -27,15 +27,21 @@ function same(a, b) { let d = a.length ^ b.length; for (let i = 0; i < a.length;
 const getMeta = (env, k) => env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(k).first('v');
 const setMeta = (env, k, v) => env.DB.prepare('INSERT INTO meta (k, v) VALUES (?1, ?2) ON CONFLICT (k) DO UPDATE SET v = ?2').bind(k, String(v)).run();
 
-// Too many wrong tries lock that secret for five minutes.
+// Too many wrong tries lock that secret for five minutes. Each try is counted before it is checked, in one step,
+// so sending many at once gets no more tries than sending them one by one.
 async function tryLock(env, name, now, most, test, wrong) {
-  const f = JSON.parse(await getMeta(env, `${name}_fails`) || '{"n":0,"until":0}');
-  if (f.until > now) throw new Problem(`Too many wrong tries. Try again in ${Math.ceil((f.until - now) / MIN)} minutes.`, 429);
+  const k = `${name}_fails`, f = JSON.parse(await env.DB.prepare(`INSERT INTO meta (k, v) VALUES (?1, '{"n":1,"until":0}') ON CONFLICT (k) DO UPDATE SET v = CASE
+    WHEN json_extract(v, '$.until') > ?2 THEN json_set(v, '$.n', json_extract(v, '$.n') + 1)
+    WHEN json_extract(v, '$.until') > 0 THEN '{"n":1,"until":0}'
+    WHEN json_extract(v, '$.n') + 1 >= ?3 THEN json_object('n', json_extract(v, '$.n') + 1, 'until', ?2 + ${5 * MIN})
+    ELSE json_object('n', json_extract(v, '$.n') + 1, 'until', 0) END RETURNING v`).bind(k, now, most).first('v'));
+  if (f.n > most) throw new Problem(`Too many wrong tries. Try again in ${Math.ceil((f.until - now) / MIN)} minutes.`, 429);
   const found = await test();
-  if (found) { if (f.n && most < 20) await setMeta(env, `${name}_fails`, '{"n":0,"until":0}'); return found; }
-  const n = f.n + 1;
-  await setMeta(env, `${name}_fails`, JSON.stringify(n >= most ? { n: 0, until: now + 5 * MIN } : { n, until: 0 }));
-  throw new Problem(wrong, 403);
+  if (!found) throw new Problem(wrong, 403);
+  // A right PIN clears the count. Codes share one count, so a right code only takes back its own try.
+  if (most < 20) await setMeta(env, k, '{"n":0,"until":0}');
+  else await env.DB.prepare(`UPDATE meta SET v = json_object('n', MAX(0, json_extract(v, '$.n') - 1), 'until', CASE WHEN json_extract(v, '$.n') - 1 < ?2 THEN 0 ELSE json_extract(v, '$.until') END) WHERE k = ?1`).bind(k, most).run();
+  return found;
 }
 // The first account's PIN was saved before there were others, so it has no number in it.
 const pinSeal = (env, id, pin) => seal(env, id === 1 ? `pin:${pin}` : `pin:${id}:${pin}`);
@@ -360,6 +366,13 @@ async function contactView(env, req, b, now) {
   };
 }
 
+// Says only whether alerts are running, for a monitor outside this server. It names nobody and gives no numbers.
+const NEEDS_STEP = ['wait', 'reminded', 'late', 'last', 'alert', 'handling', 'paused'];
+async function healthy(env, now) {
+  const [last, stuck] = await Promise.all([getMeta(env, 'last_run'), env.DB.prepare(`SELECT COUNT(*) AS n FROM people WHERE next_at < ? OR (next_at IS NULL AND json_valid(state) AND json_extract(state, '$.phase') IN (${NEEDS_STEP.map(() => '?').join()}))`).bind(now - 5 * MIN, ...NEEDS_STEP).first('n')]);
+  return now - (+last || 0) < 5 * MIN && !stuck;
+}
+
 async function handle(req, env, ctx, now) {
   const url = new URL(req.url), path = url.pathname;
   if (!path.startsWith('/api/')) {
@@ -375,6 +388,7 @@ async function handle(req, env, ctx, now) {
     try { body = JSON.parse(text); } catch { /* handled below */ }
     if (!body || typeof body !== 'object') throw new Problem('That request could not be read.');
   } else if (req.method !== 'GET') throw new Problem('Not allowed.', 405);
+  if (name === 'health' && !body) { const ok = await healthy(env, now); return json({ ok }, ok ? 200 : 503); }
   if (name === 'contact') { const v = await contactView(env, req, body, now); if (body) ctx.waitUntil(flush(env, now)); return json(v); }
   if (body && Object.hasOwn(beforeSignIn, name)) return beforeSignIn[name](env, body, now);
   const id = await signedIn(env, req);

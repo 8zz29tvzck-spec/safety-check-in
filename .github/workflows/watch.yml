@@ -1,0 +1,20 @@
+# Asks the alert server whether it is still running. If it isn't, this run fails and GitHub emails whoever set the schedule.
+# Off until the repository has a secret named ALERT_HEALTH_URL, such as https://your-worker.workers.dev/api/health
+name: Watch the alert server
+on:
+  schedule: [{ cron: '4,14,24,34,44,54 * * * *' }]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: { URL: '${{ secrets.ALERT_HEALTH_URL }}' }
+    steps:
+      - run: |
+          if [ -z "$URL" ]; then echo "Not set up yet"; exit 0; fi
+          for i in 1 2 3; do
+            if curl -fsS -m 15 -o /dev/null "$URL" 2>/dev/null; then echo "Alerts are running"; exit 0; fi
+            sleep 45
+          done
+          echo "::error::The alert server is not answering, or its timer has stopped. Missed check-ins may not be alerted."; exit 1

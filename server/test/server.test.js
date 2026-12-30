@@ -224,6 +224,18 @@ test('one person\'s broken record does not stop another person\'s alert', async 
   const st = JSON.parse(await db.prepare('SELECT state FROM people WHERE id = ?').bind(id).first('state')); await setNow(st.next); await cron(); assert.deepEqual(miaGot.map(m => m.title), ['Check-in due soon']);
   await db.prepare('UPDATE people SET state = ?, next_at = NULL WHERE id = 1').bind(keep).run(); await as(mia, () => act('checkIn')); await act('checkIn');
 });
+test('many PIN tries at once get no more chances than one at a time', async () => {
+  await setNow(now + 6 * MIN);
+  const tries = await Promise.all(Array.from({ length: 40 }, (_, i) => act('method', { method: 'tap', pin: String(1000 + i) })));
+  assert.equal(tries.filter(r => r.status === 403).length, 5); assert.equal(tries.filter(r => r.status === 429).length, 35);
+  assert.equal((await act('method', { method: 'tap', pin: '7777' })).status, 429); await setNow(now + 6 * MIN); assert.equal((await act('method', { method: 'tap', pin: '7777' })).status, 200);
+});
+test('health says when the timer has stopped or a person is stuck, and nothing else', async () => {
+  const health = () => as('', () => call('/api/health')); await cron(); let r = await health(); assert.equal(r.status, 200); assert.deepEqual(r.d, { ok: true });
+  await setNow(now + 6 * MIN); assert.equal((await health()).status, 503); await cron(); assert.equal((await health()).status, 200);
+  const keep = await db.prepare('SELECT next_at n FROM people WHERE id = 1').first('n'); await db.prepare('UPDATE people SET next_at = NULL WHERE id = 1').run(); assert.equal((await health()).status, 503);
+  await db.prepare('UPDATE people SET next_at = ? WHERE id = 1').bind(keep).run(); assert.equal((await health()).status, 200);
+});
 test('a contact can stop, a person can delete everything, and a new sign-in code replaces the old one', async () => {
   got = []; const r = await call('/api/newCode', { pin: '7777' }); assert.match(r.d.code, /-/);
   await as('', async () => { assert.equal((await call('/api/setup', { code: CODE, pin: '7777' })).status, 403); assert.equal((await call('/api/setup', { code: r.d.code, pin: '7777' })).status, 200); });
