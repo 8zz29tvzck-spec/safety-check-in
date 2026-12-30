@@ -1,6 +1,7 @@
 // Several people on the real Worker: invitations, looking out for each other, and leaving.
 import assert from 'node:assert/strict';
-import { CODE, DAY, MIN, PIN, THEIR_PIN, using } from './helpers/rig.js';
+import crypto from 'node:crypto';
+import { CODE, DAY, MIN, PIN, SECRET, THEIR_PIN, using } from './helpers/rig.js';
 
 const CODES = /^[A-Z2-9]{5}-[A-Z2-9]{5}$/;
 // Alex and Mia, who is Alex's first contact and has her own account. She has no check-ins of her own.
@@ -196,6 +197,32 @@ using('a contact can stop, and the person is told', async r => {
     (await a.status()).contacts.map(c => c.name),
     ['Kim']
   );
+});
+using('a contact can stop during an alert, and the next contact is alerted', async r => {
+  const { a, mia } = await pair(r);
+  await a.act('sos');
+  const link = mia.link(/Alex/);
+  assert.equal((await mia.call('leave', { id: a.id })).status, 200);
+  assert.deepEqual(a.news(), ['Mia is no longer your contact', 'TEST, app message to Kim: Alex needs help']);
+  assert.deepEqual([(await link.see()).live, (await link.says('safe')).status], [false, 409]);
+  assert.equal((await a.status()).main.live, true);
+});
+using('an alert that was on before contacts had permanent ids carries on, with the same links', async r => {
+  const { a, mia } = await pair(r);
+  await a.act('sos');
+  const link = mia.link(/Alex/),
+    s = JSON.parse(await r.db.prepare('SELECT state FROM people WHERE id = 1').first('state'));
+  // As the version before this one saved it, where a contact was known by their place in the list.
+  const place = id => s.contacts.findIndex(c => c.id === id),
+    old = { ...s, ids: undefined, turn: place(s.turn), told: s.told.map(place), texts: [] };
+  old.contacts = s.contacts.map(({ id, ...c }) => c);
+  await r.db.prepare('UPDATE people SET state = ? WHERE id = 1').bind(JSON.stringify(old)).run();
+  await r.minutes(6);
+  const [, , run] = link.id.split('.'),
+    seal = crypto.createHmac('sha256', SECRET).update(`contact:1.0.${run}`).digest('base64url');
+  const see = () => r.phone().call('contact', null, { 'x-link': `1.0.${run}.${seal}` });
+  assert.deepEqual([(await see()).d.live, (await see()).d.you], [true, 'Mia']);
+  assert.ok(a.news().includes('TEST, app message to Kim: Alex needs help'));
 });
 using('a person can delete everything about themselves, with their PIN', async r => {
   const { a, mia } = await pair(r);

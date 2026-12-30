@@ -76,9 +76,10 @@ function move(p, { roll, pick }) {
     p.outage(pick([3, 30, 400]));
   } else if (p.alerting && roll() < 0.4) {
     const who = pick(p.s.contacts).name,
-      action = pick(['handle', 'cant', 'safe', 'undo', 'news', 'opens']);
+      action = pick(['handle', 'cant', 'safe', 'undo', 'news', 'opens', 'leaves']);
     p.moves.push(`${who} ${action}`);
     if (action === 'opens') p.opens(who);
+    else if (action === 'leaves') p.s.contacts.length > 1 && p.between('leave', who);
     else p.tryAs(who, action, { news: pick(UPDATES) });
   } else {
     const action = pick([

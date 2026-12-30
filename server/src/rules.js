@@ -40,7 +40,10 @@ export const WORDS = {
       ? `We will alert ${p.first} at ${p.alertText}. Check in now if you are OK.`
       : 'Check in now if you are OK. You have no contacts for us to alert.'
   ],
-  nobody: () => ['Still waiting for you', 'You have no contacts, so nobody has been told. Check in, or call someone.'],
+  nobody: () => [
+    'Still waiting for you',
+    'You have no contacts, so nobody is checking on you. Check in, or call someone.'
+  ],
   alert: p => [`${p.name} missed a check-in`, `Due ${p.dueText}, no answer. Open to see what to do.`],
   sos: p => [`${p.name} needs help`, `${p.name} asked for help at ${p.dueText}. Open to see what to do.`],
   again: p => [`Still no answer from ${p.name}`, 'Nobody has taken this on yet. Open to respond.'],
@@ -179,7 +182,8 @@ function talk(s, kind, extra = {}) {
   return { title, body };
 }
 // Each message has its own number, kept in the saved state. A step that runs twice gives the same number, so it is stored and sent once.
-const number = s => (s.seq = (s.seq || 0) + 1);
+const number = s => (s.seq += 1);
+const byId = (s, id) => s.contacts.find(c => c.id === id);
 const toUser = (s, kind, extra) => ({
   id: number(s),
   to: 'user',
@@ -188,12 +192,13 @@ const toUser = (s, kind, extra) => ({
   kind,
   ...talk(s, kind, { ...extra, toUser: true })
 });
-const toContact = (s, i, kind, extra, by = 'app') => ({
+// contact: their permanent id, which never changes and is never used again.
+const toContact = (s, contact, kind, extra, by = 'app') => ({
   id: number(s),
   to: 'contact',
-  contact: i,
-  who: s.contacts[i].name,
-  person: s.contacts[i].user || 0,
+  contact,
+  who: byId(s, contact).name,
+  person: byId(s, contact).user || 0,
   run: s.run,
   quick: !!s.quick,
   kind,
@@ -213,22 +218,23 @@ export const letter = (s, kind, person, who, extra) => ({
 });
 
 // Contacts with the app get a free notification. Those without it, or who haven't opened one yet, get a text.
-const reach = (s, i) => (s.contacts[i].app && (!s.told.includes(i) || s.opened.includes(i)) ? 'app' : 'text');
+const reach = (s, id) => (byId(s, id).app && (!s.told.includes(id) || s.opened.includes(id)) ? 'app' : 'text');
 // Asks a contact to act. A text follows if the notification isn't opened in time.
-function ask(s, i, kind, now, out) {
-  const by = reach(s, i);
-  s.texts = s.texts.filter(t => t.i !== i);
-  if (by === 'app') s.texts.push({ i, kind, at: now + timing(s).textAfter * MIN });
-  out.messages.push(toContact(s, i, kind, {}, by));
+function ask(s, id, kind, now, out) {
+  const by = reach(s, id);
+  s.texts = s.texts.filter(t => t.i !== id);
+  if (by === 'app') s.texts.push({ i: id, kind, at: now + timing(s).textAfter * MIN });
+  out.messages.push(toContact(s, id, kind, {}, by));
   return by;
 }
 export const nextAt = s => Math.min(s.next || Infinity, (s.quick && s.testEnds) || Infinity, ...s.texts.map(t => t.at));
-export function open(s, i) {
-  s.texts = s.texts.filter(t => t.i !== i);
-  if (!s.opened.includes(i)) s.opened.push(i);
-  return { events: [`${s.contacts[i].name} opened the alert`] };
+// A contact looked at this alert. Nothing changes if they had already.
+export function open(s, id) {
+  if (!isLive(s) || !s.told.includes(id) || (s.opened.includes(id) && !s.texts.some(t => t.i === id))) return null;
+  s.texts = s.texts.filter(t => t.i !== id);
+  if (!s.opened.includes(id)) s.opened.push(id);
+  return { events: [`${byId(s, id).name} opened the alert`] };
 }
-export const unopened = (s, i) => !s.opened.includes(i) || s.texts.some(t => t.i === i);
 
 function schedule(s, after) {
   // A timer happens once. It has nothing to go back to.
@@ -253,7 +259,7 @@ function schedule(s, after) {
     held: null,
     testEnds: 0
   });
-  if (!s.timer) s.run = s.runs = (s.runs || 0) + 1;
+  if (!s.timer) s.run = s.runs = s.runs + 1;
 }
 
 // A quick test sets the usual check-ins aside, and they come back exactly as they were, even if that time has now passed.
@@ -271,25 +277,60 @@ const testOver = (s, now) => {
   return out;
 };
 
+// Alerts the next contact in the list who hasn't said they can't help.
 function alertNext(s, now, out) {
   const t = timing(s),
-    n = s.contacts.length;
-  if (s.cant.length === n) s.cant = [];
-  let i = (s.turn + 1) % n;
-  while (s.cant.includes(i)) i = (i + 1) % n;
-  const again = s.told.includes(i);
+    list = s.contacts,
+    n = list.length;
+  if (list.every(c => s.cant.includes(c.id))) s.cant = [];
+  let i = (list.findIndex(c => c.id === s.turn) + 1) % n;
+  while (s.cant.includes(list[i].id)) i = (i + 1) % n;
+  const { id, name, user } = list[i],
+    again = s.told.includes(id);
   s.alertedAt ||= now;
   Object.assign(s, {
     phase: 'alert',
-    turn: i,
+    turn: id,
     handler: -1,
     next: now + (now - s.alertedAt >= t.repeatFor * MIN ? t.slowRepeat : t.nextContactAfter) * MIN
   });
-  const by = ask(s, i, again ? 'again' : s.sos ? 'sos' : 'alert', now, out);
-  if (!again) s.told.push(i);
-  out.events.push(
-    `${s.contacts[i].name} alerted${again ? ' again' : ''} by ${by === 'app' || s.contacts[i].user ? 'notification' : 'text'}`
-  );
+  const by = ask(s, id, again ? 'again' : s.sos ? 'sos' : 'alert', now, out);
+  if (!again) s.told.push(id);
+  out.events.push(`${name} alerted${again ? ' again' : ''} by ${by === 'app' || user ? 'notification' : 'text'}`);
+}
+function cannotHelp(s, id, now, out) {
+  s.cant.push(id);
+  s.texts = s.texts.filter(x => x.i !== id);
+  if (s.contacts.every(c => s.cant.includes(c.id))) {
+    Object.assign(s, { phase: 'alert', handler: -1, next: now + timing(s).nextContactAfter * MIN });
+    out.events.push('Nobody can help yet. Trying everyone again soon');
+  } else if (s.turn === id) alertNext(s, now, out);
+}
+// Takes contacts out of one alert, or out of the record that an all clear would bring back. If they were next or handling it, the next contact is alerted now.
+// before: the list as it was, to keep the order.
+export function withdraw(s, gone, before, now, out) {
+  const left = id => gone.includes(id),
+    waiting = isLive(s) && left(s.turn);
+  if (left(s.turn)) {
+    const earlier = before
+      .slice(
+        0,
+        before.findIndex(c => c.id === s.turn)
+      )
+      .filter(c => !left(c.id));
+    s.turn = earlier.at(-1)?.id ?? -1;
+  }
+  for (const k of ['told', 'opened', 'cant']) s[k] = s[k].filter(id => !left(id));
+  s.texts = s.texts.filter(t => !left(t.i));
+  if (left(s.handler)) s.handler = -1;
+  if (s.undo) {
+    if (left(s.undo.by)) s.undo = null;
+    else withdraw(s.undo.state, gone, before, now, null);
+  }
+  if (!out || !isLive(s)) return;
+  // With nobody left to alert, the person is reminded instead.
+  if (!s.contacts.length) Object.assign(s, { phase: 'last', next: now });
+  else if (waiting) alertNext(s, now, out);
 }
 
 // Runs every step that is due. Late steps keep a warning gap, so a server delay never skips straight to alerting contacts.
@@ -300,7 +341,7 @@ export function advance(state, now, busy = false) {
   for (const t of s.texts.filter(t => t.at <= now)) {
     out.messages.push(toContact(s, t.i, t.kind, {}, 'text'));
     out.events.push(
-      `${s.contacts[t.i].name} sent ${s.contacts[t.i].user ? 'a second notification, because the first' : 'a text, because the notification'} was not opened`
+      `${byId(s, t.i).name} sent ${byId(s, t.i).user ? 'a second notification, because the first' : 'a text, because the notification'} was not opened`
     );
   }
   s.texts = s.texts.filter(t => t.at > now);
@@ -348,7 +389,7 @@ export function advance(state, now, busy = false) {
         s.asked = true;
         s.next = now + t.updateGrace * MIN;
         ask(s, s.handler, 'update', now, out);
-        out.events.push(`${s.contacts[s.handler].name} asked for an update`);
+        out.events.push(`${byId(s, s.handler).name} asked for an update`);
       } else {
         s.turn = s.handler;
         alertNext(s, now, out);
@@ -361,17 +402,14 @@ export function advance(state, now, busy = false) {
 
 export const TIMER_MINUTES = [30, 60, 120, 240];
 function resolve(s, now, kind, who, out, skip = -1) {
-  s.told.filter(i => i !== skip).forEach(i => out.messages.push(toContact(s, i, kind, { who }, reach(s, i))));
+  for (const id of s.told) if (id !== skip) out.messages.push(toContact(s, id, kind, { who }, reach(s, id)));
 }
 
 // Goes back to the usual check-ins once an alert, a missed check-in or a test is over.
 const settle = (s, now) => (s.quick ? endTest(s, now) : schedule(s, s.sos ? now : Math.max(now, s.due)));
 
-export const actions = {
-  start(s, now) {
-    schedule(s, now);
-    return { events: ['Check-ins started'] };
-  },
+// What each action does to one track. Whether it is allowed is decided in allowed.js. Only the request itself is checked here.
+export const moves = {
   checkIn(s, now) {
     const out = { messages: [], events: [], cancel: { run: s.run } },
       live = isLive(s),
@@ -397,8 +435,6 @@ export const actions = {
     return out;
   },
   quickTest(s, now) {
-    if (!['wait', 'paused'].includes(s.phase) || s.quick) return { error: 'Check in first, then start a quick test.' };
-    if (s.next - now < TEST_MINUTES * MIN) return { error: 'Your next check-in is too close. Run the test after it.' };
     const t = TIMING.quick,
       cancel = { run: s.run },
       { phase, due, base, next, pausedUntil = 0 } = s;
@@ -413,10 +449,8 @@ export const actions = {
     return { events: ['Quick test started'], cancel };
   },
   sos(s, now) {
-    if (!s.contacts.length) return { error: 'You have no contacts to alert. In danger, call 000.' };
     const out = { messages: [], events: ['You asked for help'], cancel: { run: s.run } };
     if (isLive(s)) {
-      if (s.sos) return { error: 'Your contacts have already been told you need help.' };
       // The alert that is already on becomes a call for help. A test stops being one.
       const handled = s.phase === 'handling' && !s.quick;
       Object.assign(s, {
@@ -431,7 +465,7 @@ export const actions = {
         ...(handled ? {} : { phase: 'alert', handler: -1 })
       });
       s.next = now + (handled ? TIMING.normal.updateAfter : TIMING.normal.nextContactAfter) * MIN;
-      s.told.forEach(i => ask(s, i, 'sos', now, out));
+      s.told.forEach(id => ask(s, id, 'sos', now, out));
       return out;
     }
     schedule(s, now);
@@ -440,7 +474,6 @@ export const actions = {
     return out;
   },
   pause(s, now, { hours, tell }) {
-    if (isLive(s)) return { error: 'An alert is active. Check in first.' };
     const h = Math.min(168, Math.max(1, Math.round(+hours || 24)));
     const cancel = { run: s.run },
       until = now + h * 60 * MIN,
@@ -456,33 +489,27 @@ export const actions = {
     schedule(s, now);
     Object.assign(s, { phase: 'paused', pausedUntil: until, next: until });
     return {
-      messages: tell ? s.contacts.map((c, i) => toContact(s, i, 'paused', { untilText }, c.app ? 'app' : 'text')) : [],
+      messages: tell ? s.contacts.map(c => toContact(s, c.id, 'paused', { untilText }, c.app ? 'app' : 'text')) : [],
       events: [`Paused for ${h} hours${tell ? '. Contacts told' : ''}`],
       cancel
     };
   },
   resume(s, now) {
-    if (s.phase !== 'paused') return { error: 'Check-ins are not paused.' };
     schedule(s, now);
     return { events: ['Check-ins resumed'] };
   },
   // Moves only this check-in. The ones after it stay the same.
   postpone(s, now, { minutes }) {
     const m = +minutes;
-    if (isLive(s) || s.quick || s.phase === 'paused') return { error: "This check-in can't be moved now." };
     if (![30, 60, 120].includes(m)) return { error: 'Choose how much more time you need.' };
-    const due = (s.timer ? s.due : s.base || s.due) + m * MIN,
+    const due = (s.timer ? s.due : s.base) + m * MIN,
       cancel = { run: s.run };
     if (due <= now) return { error: 'That time has already passed. Check in instead.' };
     if (s.timer && due > now + 1440 * MIN) return { error: 'A timer can run for up to 24 hours.' };
-    if (!s.timer && nextDue(s.time, s.tz, s.base || s.due, s) <= due)
-      return { error: 'That is too close to your next check-in.' };
-    const base = s.base || s.due;
     s.run = s.runs = s.runs + 1;
     Object.assign(s, {
       phase: 'wait',
       due,
-      base,
       next: Math.max(now, due - TIMING.normal.remindBefore * MIN),
       alertAt: 0
     });
@@ -504,8 +531,6 @@ export const actions = {
       return { error: 'Choose at least one day.' };
     if (quiet && (quiet.length !== 2 || !quiet.every(clock)))
       return { error: 'Choose when quiet hours start and end.' };
-    if (!['wait', 'paused'].includes(s.phase) || s.quick)
-      return { error: 'Check in first, then change your settings.' };
     if (moved && !goodZone(tz)) return { error: 'That time zone was not recognised.' };
     const plan = { every, days: every || !days || days.length === 7 ? null : days, quiet: every ? quiet : null };
     try {
@@ -521,76 +546,93 @@ export const actions = {
       schedule(s, now);
     }
     return out;
-  },
-  contact(s, now, { i, action, news }) {
+  }
+};
+
+// What each answer from a contact does. allowed.js decides who may give it.
+const seenBy = (s, id) => {
+  if (!s.opened.includes(id)) s.opened.push(id);
+  return byId(s, id).name;
+};
+export const contactMoves = {
+  handle(s, now, { id }) {
     const out = { messages: [], events: [] },
-      who = s.contacts[i].name,
-      t = timing(s);
-    if (action === 'undo') {
-      if (!s.undo || s.undo.by !== i || now > s.undo.until) return { error: 'This can no longer be undone.' };
-      const old = s.undo.state,
-        today = s.run;
-      Object.assign(s, old, {
-        undo: null,
-        handler: i,
-        turn: i,
-        phase: 'handling',
-        asked: false,
-        texts: [],
-        next: now + t.updateAfter * MIN
-      });
-      resolve(s, now, 'reopened', who, out, i);
-      out.messages.push(toUser(s, 'reopened', { who }));
-      out.cancel = [{ run: old.run, all: true }, { run: today }];
-      out.events.push(`${who} undid the all clear`);
-      return out;
+      who = seenBy(s, id),
+      fresh = s.phase !== 'handling';
+    Object.assign(s, {
+      phase: 'handling',
+      handler: id,
+      turn: id,
+      asked: false,
+      cant: s.cant.filter(x => x !== id),
+      texts: [],
+      next: now + timing(s).updateAfter * MIN
+    });
+    if (fresh) {
+      resolve(s, now, 'handling', who, out, id);
+      out.messages.push(toUser(s, 'handling', { who }));
     }
-    if (!isLive(s) || !s.told.includes(i)) return { error: 'This alert has ended.' };
-    if (!s.opened.includes(i)) s.opened.push(i);
-    if (action === 'handle') {
-      if (s.phase === 'handling' && s.handler !== i)
-        return { error: `${s.contacts[s.handler].name} is already handling this.` };
-      const fresh = s.phase !== 'handling';
-      Object.assign(s, {
-        phase: 'handling',
-        handler: i,
-        turn: i,
-        asked: false,
-        cant: s.cant.filter(x => x !== i),
-        texts: [],
-        next: now + t.updateAfter * MIN
-      });
-      if (fresh) {
-        resolve(s, now, 'handling', who, out, i);
-        out.messages.push(toUser(s, 'handling', { who }));
-      }
-      out.events.push(fresh ? `${who} is handling it` : `${who} is still checking`);
-    } else if (action === 'news') {
-      if (s.phase !== 'handling' || s.handler !== i) return { error: 'Choose "I\'m handling it" first.' };
-      if (!UPDATES.includes(news)) return { error: 'Choose an update.' };
-      Object.assign(s, { asked: false, texts: [], next: now + t.updateAfter * MIN });
-      s.told.filter(x => x !== i).forEach(x => out.messages.push(toContact(s, x, 'news', { who, news }, reach(s, x))));
-      out.messages.push(toUser(s, 'news', { who, news }));
-      out.events.push(`${who}: ${news}`);
-    } else if (action === 'cant') {
-      if (s.phase === 'handling' && s.handler !== i) return { error: 'Someone else is handling this.' };
-      if (s.cant.includes(i)) return { events: [] };
-      s.cant.push(i);
-      s.texts = s.texts.filter(x => x.i !== i);
-      out.events.push(`${who} can't help`);
-      if (s.cant.length === s.contacts.length) {
-        Object.assign(s, { phase: 'alert', handler: -1, next: now + t.nextContactAfter * MIN });
-        out.events.push('Nobody can help yet. Trying everyone again soon');
-      } else if (s.turn === i) alertNext(s, now, out);
-    } else if (action === 'safe') {
-      const keep = structuredClone(Object.fromEntries(ALERT.map(k => [k, s[k]])));
-      resolve(s, now, 'clearBy', who, out, i);
-      out.messages.push(toUser(s, 'clearBy', { who }));
-      out.cancel = { run: s.run };
-      out.events.push(`${who} said you are safe`);
-      settle(s, now);
-      s.undo = { by: i, until: now + 30 * MIN, state: keep };
-    } else return { error: 'Unknown action.' };
+    out.events.push(fresh ? `${who} is handling it` : `${who} is still checking`);
+    return out;
+  },
+  news(s, now, { id, news }) {
+    if (!UPDATES.includes(news)) return { error: 'Choose an update.' };
+    const who = seenBy(s, id);
+    Object.assign(s, { asked: false, texts: [], next: now + timing(s).updateAfter * MIN });
+    const others = s.told.filter(x => x !== id).map(x => toContact(s, x, 'news', { who, news }, reach(s, x)));
+    return { messages: [...others, toUser(s, 'news', { who, news })], events: [`${who}: ${news}`] };
+  },
+  cant(s, now, { id }) {
+    const who = seenBy(s, id),
+      out = { messages: [], events: [`${who} can't help`] };
+    if (s.cant.includes(id)) return { events: [] };
+    cannotHelp(s, id, now, out);
+    return out;
+  },
+  safe(s, now, { id }) {
+    const who = seenBy(s, id),
+      out = { messages: [], events: [`${who} said you are safe`], cancel: { run: s.run } },
+      state = structuredClone(Object.fromEntries(ALERT.map(k => [k, s[k]])));
+    resolve(s, now, 'clearBy', who, out, id);
+    out.messages.push(toUser(s, 'clearBy', { who }));
+    settle(s, now);
+    s.undo = { by: id, until: now + 30 * MIN, state };
+    return out;
+  },
+  undo(s, now, { id }) {
+    const out = { messages: [], events: [] },
+      who = byId(s, id).name,
+      old = s.undo.state,
+      today = s.run;
+    Object.assign(s, old, { undo: null, handler: id, turn: id, phase: 'handling', asked: false, texts: [] });
+    s.next = now + timing(s).updateAfter * MIN;
+    resolve(s, now, 'reopened', who, out, id);
+    out.messages.push(toUser(s, 'reopened', { who }));
+    out.cancel = [{ run: old.run, all: true }, { run: today }];
+    out.events.push(`${who} undid the all clear`);
     return out;
   }
 };
+
+// What a screen may show about an alert. Screens never read the record itself.
+export function describe(s) {
+  const live = isLive(s),
+    state = id =>
+      s.handler === id ? 'handling' : s.cant.includes(id) ? 'cant' : s.opened.includes(id) ? 'opened' : 'told';
+  return {
+    live,
+    told: live ? s.told.map(id => ({ name: byId(s, id).name, state: state(id) })) : [],
+    handler: live ? byId(s, s.handler)?.name || '' : ''
+  };
+}
+// The same for one contact, from the link they were sent. run: the alert their link belongs to.
+export function describeTo(s, run, id, now) {
+  const live = s.run === run && isLive(s) && s.told.includes(id),
+    canUndo = !live && s.undo?.by === id && s.undo.state.run === run && s.undo.until > now;
+  return {
+    live,
+    canUndo,
+    handling: live && s.phase === 'handling' ? (s.handler === id ? 'you' : byId(s, s.handler).name) : '',
+    cant: live && s.cant.includes(id)
+  };
+}

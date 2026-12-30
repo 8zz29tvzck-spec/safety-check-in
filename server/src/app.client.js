@@ -737,7 +737,7 @@ const screens = {
   },
   more: () => {
     form.minutes ??= 60;
-    const base = d.main.base || d.main.due;
+    const { base } = d.main;
     const choices = [
       [30, '30 minutes later'],
       [60, '1 hour later'],
@@ -1236,13 +1236,13 @@ const screens = {
                 P("This sends one notification. It doesn't start an alert.")
               ],
             w.noAsks && P(`${w.name} has turned off "Are you OK?" requests.`),
-            T(`If you are worried, call ${w.name}. In an emergency, call 000.`),
-            btn('Stop being their contact', () => {
-              form.sure = true;
-              draw();
-              focusTop();
-            })
+            T(`If you are worried, call ${w.name}. In an emergency, call 000.`)
           ],
+      btn('Stop being their contact', () => {
+        form.sure = true;
+        draw();
+        focusTop();
+      }),
       btn('Done', () => go(''))
     ];
   },
@@ -1421,8 +1421,7 @@ const away = () =>
 let wantZone = ''; // Set by the button below, so the schedule screen opens with the phone's zone chosen.
 const zoneBox = () =>
   away() &&
-  ['wait', 'paused'].includes(d.main.phase) &&
-  !d.main.quick &&
+  d.can.settings &&
   localStorage.keepZone !== `${d.tz} ${phoneZone}` &&
   box(
     'blue',
@@ -1596,11 +1595,10 @@ function homeScreen() {
     paused = m.phase === 'paused',
     soon = m.phase === 'reminded',
     tools = [
-      !t && !m.quick && tool('Timer', 'timer', 'timer'),
-      !paused && !m.quick && [tool('More time', 'more', 'more'), tool('Pause', 'pause', 'pause')]
-    ]
-      .flat()
-      .filter(Boolean);
+      d.can.startTimer && tool('Timer', 'timer', 'timer'),
+      d.can.postpone && tool('More time', 'more', 'more'),
+      d.can.pause && !paused && tool('Pause', 'pause', 'pause')
+    ].filter(Boolean);
   return [
     sky(
       staleBox(),
@@ -1720,7 +1718,7 @@ function alarmScreen(t) {
     h(
       'div',
       { cls: 'wall after' },
-      !t.quick && t === d.main && btn('I need more time', () => go('more'), 'clear'),
+      t === d.main && d.can.postpone && btn('I need more time', () => go('more'), 'clear'),
       T('Due ', low(when(t.due)), ". This test can't sound an alarm on a locked iPhone.")
     )
   ];
@@ -1744,7 +1742,7 @@ function alertScreen(t) {
     porch(false),
     body(
       !t.sos && safe,
-      !t.sos && btn('Get help now', () => go('help'), 'help'),
+      d.can.sos && btn('Get help now', () => go('help'), 'help'),
       t.sos && danger,
       rows(t.told.map(x => [x.name, names[x.state]])),
       ...[unready().filter(c => t.told.some(x => x.name === c.name))].map(

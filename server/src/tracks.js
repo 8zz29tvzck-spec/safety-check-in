@@ -1,6 +1,6 @@
 // A person's usual check-ins and one timer can run side by side. Each is a "track" with the same steps (rules.js).
 // The usual check-ins are the state itself. The timer is kept in state.side.
-import { TIMER_MINUTES, actions as one, advance, isLive, letter, nextAt } from './rules.js';
+import { TIMER_MINUTES, advance, isLive, letter, moves as one, nextAt, open, withdraw } from './rules.js';
 
 const MIN = 60000;
 const SHARED = ['name', 'tz', 'contacts', 'time', 'grace', 'every', 'days', 'quiet', 'method'];
@@ -78,35 +78,54 @@ export const blank = (name, tz) => ({
   handler: -1,
   run: 0,
   runs: 0,
-  seq: 0
+  seq: 0,
+  ids: 0
 });
+// ids: how many contacts there have ever been. A contact keeps the id they are given here, and nobody gets it again.
+export const addContact = (s, contact) => s.contacts.push({ id: s.ids++, ...contact });
+// Records saved before contacts had ids used their place in the list. Those places become the ids, so links already sent still work.
+export function upgrade(s) {
+  if (s.ids == null) {
+    s.contacts.forEach((c, i) => (c.id = i));
+    s.ids = s.contacts.length;
+  }
+  return s;
+}
 
-// Contacts are known by their place in the list during an alert, so nobody leaves the list until it is over.
-function dropContact(s, now, i) {
-  if (anyLive(s)) return { error: 'An alert is active. Wait until it is over.' };
-  const [gone] = s.contacts.splice(i, 1);
-  s.undo = null;
+// Changes the list. Anyone who is gone from it leaves every alert too, and those still in it carry on.
+function setContacts(s, now, list) {
+  const before = s.contacts,
+    gone = before.filter(c => !list.some(x => x.id === c.id)),
+    ids = gone.map(c => c.id),
+    out = { messages: [], events: [], cancel: gone.filter(c => c.user).map(c => ({ person: c.user })) };
+  s.contacts = list;
+  withdraw(s, ids, before, now, out);
   if (s.side) {
-    s.side.undo = null;
+    onSide(s, t => withdraw(t, ids, before, now, out) || {});
     tidy(s, now);
   }
-  return gone;
+  return out;
 }
 // Things a contact with their own account can do to someone else's list.
 export const between = {
   join(s, now, { person, name }) {
     if (s.contacts.some(c => c.user === person)) return { error: 'You are already their contact.' };
     if (s.contacts.length >= MOST_CONTACTS) return { error: 'They already have the most contacts allowed.' };
-    s.contacts.push({ name, app: true, user: person });
+    addContact(s, { name, app: true, user: person });
     return { messages: [letter(s, 'accepted', 0, name)], events: [`${name} accepted your invitation`] };
   },
   leave(s, now, { person }) {
-    const i = s.contacts.findIndex(c => c.user === person);
-    if (i < 0) return { error: 'You are not their contact.' };
-    const gone = dropContact(s, now, i);
-    return gone.error
-      ? gone
-      : { messages: [letter(s, 'left', 0, gone.name)], events: [`${gone.name} stopped being your contact`] };
+    const gone = s.contacts.find(c => c.user === person);
+    if (!gone) return { error: 'You are not their contact.' };
+    const told = { messages: [letter(s, 'left', 0, gone.name)], events: [`${gone.name} stopped being your contact`] };
+    return join(
+      told,
+      setContacts(
+        s,
+        now,
+        s.contacts.filter(c => c !== gone)
+      )
+    );
   },
   // One request at a time. It never starts an alert.
   ask(s, now, { person }) {
@@ -128,17 +147,15 @@ const answerAsk = (s, now) => {
     : {};
 };
 
-export const actions = {
+// What each action does. Whether it is allowed is decided in allowed.js.
+export const moves = {
   ...one,
   begin(s, now, b) {
-    if (s.phase !== 'off') return { error: 'Your check-ins are already on.' };
     s.phase = 'wait';
     const out = one.settings(s, now, b);
     return out.error ? out : { events: ['Check-ins turned on'] };
   },
   stop(s, now) {
-    if (anyLive(s)) return { error: 'An alert is active. Check in first.' };
-    if (s.phase === 'off') return { error: 'Your check-ins are already off.' };
     const cancel = [{ run: s.run }, ...(s.side ? [{ run: s.side.run }] : [])];
     Object.assign(s, {
       phase: 'off',
@@ -172,9 +189,6 @@ export const actions = {
     return join(...outs);
   },
   startTimer(s, now, { minutes }) {
-    if (running(s)) return { error: 'A timer is already running.' };
-    if (s.quick || anyLive(s)) return { error: 'Check in first, then start a timer.' };
-    if (s.phase === 'off') return { error: 'Turn on your check-ins first.' };
     if (!TIMER_MINUTES.includes(+minutes)) return { error: 'Choose how long the timer runs.' };
     const due = now + minutes * MIN;
     s.runs += 1;
@@ -204,47 +218,31 @@ export const actions = {
     };
   },
   endTimer(s, now) {
-    if (!running(s)) return { error: 'No timer is running.' };
     const out = onSide(s, t => one.checkIn(t, now));
     s.last = now;
     tidy(s, now);
     return join(out, answerAsk(s, now));
   },
-  addTime: (s, now) =>
-    running(s) ? onSide(s, t => one.postpone(t, now, { minutes: 30 })) : { error: 'No timer is running.' },
-  quickTest: (s, now) =>
-    running(s) ? { error: 'End your timer first, then start a quick test.' } : one.quickTest(s, now),
+  addTime: (s, now) => onSide(s, t => one.postpone(t, now, { minutes: 30 })),
   // A call for help joins an alert that is already on, so contacts deal with one thing.
   sos: (s, now) => (!isLive(s) && s.side && isLive(s.side) ? onSide(s, t => one.sos(t, now)) : one.sos(s, now)),
-  pause: (s, now, b) => (anyLive(s) ? { error: 'An alert is active. Check in first.' } : one.pause(s, now, b)),
   // Pretend contacts can be typed in. Real ones join by accepting an invitation, so here they can only be moved or removed.
   contacts(s, now, { list }) {
-    if (
-      anyLive(s) ||
-      s.quick ||
-      (running(s) && s.side.phase !== 'wait') ||
-      !['wait', 'paused', 'off'].includes(s.phase)
-    )
-      return { error: 'Check in first, then change your contacts.' };
-    const real = new Map(s.contacts.filter(c => c.user).map(c => [c.user, c]));
+    const known = c => s.contacts.find(x => (c?.user ? x.user === +c.user : !x.user && x.id === c?.id));
     const next = Array.isArray(list)
       ? list
           .slice(0, MOST_CONTACTS + 1)
-          .map(c => (c?.user ? real.get(+c.user) : { name: clean(c?.name, 20), app: !!c?.app }))
+          .map(c => (c?.user ? known(c) : { id: known(c)?.id, name: clean(c?.name, 20), app: !!c?.app }))
       : [];
     if (next.some(c => !c)) return { error: 'That contact has left. Open this screen again.' };
     if (next.length > MOST_CONTACTS) return { error: `Choose up to ${MOST_CONTACTS} contacts.` };
     if (next.some(c => !c.name)) return { error: 'Give each contact a name.' };
     if (new Set(next.map(c => c.name.toLowerCase())).size !== next.length)
       return { error: 'Give each contact a different name.' };
-    const gone = [...real.values()].filter(c => !next.includes(c));
-    s.contacts = next;
-    s.undo = null;
-    if (s.side) {
-      s.side.undo = null;
-      tidy(s, now);
-    }
-    return { messages: gone.map(c => letter(s, 'removed', c.user, c.name)), events: ['Contacts changed'] };
+    for (const c of next) c.id ??= s.ids++;
+    const gone = s.contacts.filter(c => c.user && !next.includes(c)),
+      out = setContacts(s, now, next);
+    return join({ messages: gone.map(c => letter(s, 'removed', c.user, c.name)), events: ['Contacts changed'] }, out);
   },
   method(s, now, { method }) {
     if (!['tap', 'pin'].includes(method)) return { error: 'Choose how you check in.' };
@@ -260,6 +258,7 @@ export function onRun(s, run, step) {
   if (!owns(s.side, run)) return null;
   return onSide(s, step);
 }
+export const opened = (s, run, id) => onRun(s, run, t => (t.run === run ? open(t, id) : null));
 export const trackOf = (s, run) => (owns(s, run) ? s : owns(s.side, run) ? sideOf(s) : null);
 // The trip plan goes with an alert while its timer runs, or if the timer ran out during that alert.
 export function planFor(s, run) {

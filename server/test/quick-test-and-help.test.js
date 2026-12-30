@@ -101,6 +101,7 @@ test('help during an alert goes to everyone already told', () => {
   const p = new Person();
   p.until(p.due + 37 * MIN);
   assert.deepEqual(brief(p.act('sos')), ['Mia sos text', 'Sam sos text']);
+  assert.match(p.refused('sos'), /already been told/);
   const { now } = p;
   p.pass(5);
   assert.deepEqual(p.log(now, now + 1), ['5 Mia again text']); // and it carries on from there

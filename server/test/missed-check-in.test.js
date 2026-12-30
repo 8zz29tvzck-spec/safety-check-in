@@ -176,7 +176,7 @@ test('saying it again, or giving news, starts the half hour again', () => {
   assert.deepEqual(lately(p, 31), ['93 Mia update']);
   assert.deepEqual(brief(p.says('Mia', 'news', { news: 'On my way' })), ['Alex news']);
   assert.deepEqual(lately(p, 29), []);
-  assert.equal(lately(p, 1).length, 1);
+  assert.deepEqual(lately(p, 1), ['124 Mia update']);
 });
 test('news goes to the person and the other contacts who were told', () => {
   const p = alerted(6);

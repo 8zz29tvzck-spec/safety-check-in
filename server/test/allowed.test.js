@@ -1,10 +1,10 @@
 // What a person can do in every situation. "yes" means allowed, and "no" gives part of the reason they see.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { REQUESTS, SITUATIONS } from './helpers/person.js';
+import { can, needsPin } from '../src/allowed.js';
+import { Person, REQUESTS, SITUATIONS } from './helpers/person.js';
 
 const on = 'already on',
-  off = 'already off',
   first = 'Check in first',
   turnOn = 'Turn on your check-ins',
   notPaused = 'not paused',
@@ -35,6 +35,13 @@ const alert = {
 };
 
 const EXPECTED = {
+  'check-ins off': {
+    ...Object.fromEntries(Object.keys(REQUESTS).map(k => [k, turnOn])),
+    begin: 'yes',
+    contacts: 'yes',
+    method: 'yes',
+    asks: 'yes'
+  },
   waiting: { ...always, ...quiet, ...noTimerRunning },
   reminded: { ...always, ...waitingForAnswer, ...noTimerRunning },
   'missed a check-in': { ...always, ...waitingForAnswer, ...noTimerRunning },
@@ -56,12 +63,7 @@ const EXPECTED = {
 };
 
 test('the table covers every situation and action', () => {
-  assert.deepEqual(
-    Object.keys(EXPECTED).sort(),
-    Object.keys(SITUATIONS)
-      .filter(x => x !== 'check-ins off')
-      .sort()
-  );
+  assert.deepEqual(Object.keys(EXPECTED).sort(), Object.keys(SITUATIONS).sort());
   for (const row of Object.values(EXPECTED)) assert.deepEqual(Object.keys(row).sort(), Object.keys(REQUESTS).sort());
 });
 for (const [situation, row] of Object.entries(EXPECTED))
@@ -74,3 +76,22 @@ for (const [situation, row] of Object.entries(EXPECTED))
       );
     }
   });
+
+test('the app is told exactly what the server would allow', () => {
+  for (const [situation, make] of Object.entries(SITUATIONS)) {
+    const p = make(),
+      yes = Object.keys(EXPECTED[situation]).filter(k => EXPECTED[situation][k] === 'yes');
+    assert.deepEqual(Object.keys(can(p.s, p.now)).sort(), yes.sort(), situation);
+  }
+});
+test('what needs the PIN: always, only when it proves who is answering, or never', () => {
+  const always = ['stop', 'pause', 'settings', 'contacts', 'method'],
+    answer = ['checkIn', 'endTimer', 'addTime', 'postpone'];
+  const pins = p => Object.keys(REQUESTS).filter(k => needsPin(p.s, k));
+  assert.deepEqual(pins(SITUATIONS.waiting()).sort(), [...always].sort());
+  for (const situation of ['alert', 'handled', 'asked for help', 'quick test alert', 'timer alert'])
+    assert.deepEqual(pins(SITUATIONS[situation]()).sort(), [...always, ...answer].sort(), situation);
+  const p = new Person();
+  p.act('method', { method: 'pin' });
+  assert.deepEqual(pins(p).sort(), [...always, ...answer].sort());
+});

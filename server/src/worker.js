@@ -1,18 +1,20 @@
-import { TIMING, UPDATES, actions as rules, clockText, goodZone, isLive, nextDue, open, unopened } from './rules.js';
+import { TIMING, UPDATES, describe, describeTo, goodZone, isLive, nextDue } from './rules.js';
 import {
   MOST_CONTACTS,
-  actions,
+  addContact,
   advanceAll,
   anyLive,
   between,
   blank,
   nextStep,
-  onRun,
+  opened,
   planFor,
   planNeeded,
   running,
-  trackOf
+  trackOf,
+  upgrade
 } from './tracks.js';
+import { act, can, contactActs, isAction, needsPin, refusal } from './allowed.js';
 import { allowedEndpoint, b64, encrypt, publicKey, signToken } from './push.js';
 import app from './app.html';
 import contact from './contact.html';
@@ -239,7 +241,7 @@ function readState({ id, state }) {
   try {
     const s = JSON.parse(state);
     if (!Array.isArray(s.contacts)) throw new Error('No contacts list');
-    return s;
+    return upgrade(s);
   } catch (e) {
     console.error(id, 'state', e.stack || e);
     return null;
@@ -284,11 +286,12 @@ async function save(env, before, s, out, now, details = before.details) {
       before.version
     )
   );
+  // cancel: { run } stops what is waiting for one alert, except its all clear unless { all }. { person } stops everything waiting for someone who has left.
   for (const c of [].concat(out.cancel || []))
     work.push(
       env.DB.prepare(
-        `UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' AND owner = ? AND run = ? ${c.all ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND ${guard}`
-      ).bind(id, c.run, writer)
+        `UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' AND owner = ? AND ${c.person ? 'person' : 'run'} = ? ${c.person || c.all ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND ${guard}`
+      ).bind(id, c.person || c.run, writer)
     );
   for (const m of out.messages || []) {
     // A pretend contact's message goes to the user, marked TEST. A real contact's goes to their own phone.
@@ -497,23 +500,13 @@ async function signedIn(env, req) {
     : null;
 }
 
-const SHOWN = ['phase', 'due', 'base', 'alertAt', 'pausedUntil', 'quick', 'sos', 'next'];
-function showTrack(s, t) {
-  const live = isLive(t);
-  return {
-    ...Object.fromEntries(SHOWN.map(k => [k, t[k]])),
-    live,
-    moved: !!t.base && t.base !== t.due,
-    first: s.contacts[0]?.name || '',
-    told: live
-      ? t.told.map(i => ({
-          name: s.contacts[i].name,
-          state: t.handler === i ? 'handling' : t.cant.includes(i) ? 'cant' : t.opened.includes(i) ? 'opened' : 'told'
-        }))
-      : [],
-    handler: live && t.handler >= 0 ? s.contacts[t.handler].name : ''
-  };
-}
+const SHOWN = ['phase', 'due', 'base', 'alertAt', 'pausedUntil', 'quick', 'sos'];
+const showTrack = (s, t) => ({
+  ...Object.fromEntries(SHOWN.map(k => [k, t[k]])),
+  ...describe({ ...t, contacts: s.contacts }),
+  moved: t.base !== t.due,
+  first: s.contacts[0]?.name || ''
+});
 // When this person's checks began to fail, or 0. One bad minute doesn't count.
 const stuckSince = (row, now) => (row.failed && now - row.failed >= FAILING_FOR ? row.failed : 0);
 async function view(env, { person: id, device }, now) {
@@ -548,16 +541,16 @@ async function view(env, { person: id, device }, now) {
   const watching = [];
   for (const p of people.results) {
     const o = readState(p),
-      i = o ? o.contacts.findIndex(c => c.user === id) : -1;
-    if (i < 0) continue;
-    const t = [o, o.side].find(x => x && isLive(x) && x.told.includes(i));
+      mine = o?.contacts.find(c => c.user === id);
+    if (!mine) continue;
+    const t = [o, o.side].find(x => x && isLive(x) && x.told.includes(mine.id));
     watching.push({
       id: p.id,
       name: p.name,
       stuck: stuckSince(p, now),
-      alert: t ? await linkFor(env, p.id, i, t.run) : '',
+      alert: t ? await linkFor(env, p.id, mine.id, t.run) : '',
       test: !!t?.quick,
-      handling: !!t && t.phase === 'handling' && t.handler === i,
+      handling: !!t && t.phase === 'handling' && t.handler === mine.id,
       paused: o.phase === 'paused' ? o.pausedUntil : 0,
       off: o.phase === 'off',
       asked: o.ask?.person === id && now - o.ask.at < 60 * MIN ? o.ask.at : 0,
@@ -599,6 +592,7 @@ async function view(env, { person: id, device }, now) {
       textAfter: timing.textAfter,
       nextContactAfter: timing.nextContactAfter
     },
+    can: can(s, now),
     main: { ...showTrack(s, s), nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil, s) : s.due },
     timer: running(s) ? { ...showTrack(s, s.side), plan: plan || '', more: more || '' } : null,
     details: mine,
@@ -615,12 +609,6 @@ const words = (v, max) =>
     .trim()
     .slice(0, max);
 const clean = (v, fallback) => words(v, 30) || fallback;
-// These can reduce protection, so they always need the PIN.
-const ALWAYS_PIN = ['pause', 'settings', 'contacts', 'method', 'stop'],
-  METHOD_PIN = ['checkIn', 'endTimer', 'addTime', 'postpone'];
-// What still works before a person has turned on their own check-ins.
-const WHEN_OFF = ['begin', 'contacts', 'method', 'asks'];
-
 async function addPerson(env, now, { name, tz, hash, pin }) {
   if (!goodZone(tz)) throw new Problem('Your time zone was not recognised.');
   const id = await env.DB.prepare(
@@ -721,8 +709,9 @@ const beforeSignIn = {
       const id = await addPerson(env, now, { name: clean(b.name, 'You'), tz: b.tz, hash: f.hash, pin: b.pin });
       try {
         await change(env, id, now, s => {
-          s.contacts = [{ name: 'Kim', app: true }, { name: 'Jordan' }];
-          return actions.begin(s, now, { time: b.time || '09:00', grace: b.grace || 30 });
+          addContact(s, { name: 'Kim', app: true });
+          addContact(s, { name: 'Jordan', app: false });
+          return act(s, 'begin', now, { time: b.time || '09:00', grace: b.grace || 30 });
         });
       } catch (e) {
         await removePerson(env, id);
@@ -784,15 +773,14 @@ const post = {
   },
   async act(env, { person: id }, b, now) {
     const name = b.action;
-    if (!['quickTest', 'sos', 'resume', 'startTimer', 'begin', 'asks', ...ALWAYS_PIN, ...METHOD_PIN].includes(name))
-      throw new Problem('Unknown action.');
+    if (!isAction(name)) throw new Problem('Unknown action.');
     const first = (await load(env, id)).state,
-      asks = s => ALWAYS_PIN.includes(name) || (METHOD_PIN.includes(name) && (s.method === 'pin' || anyLive(s))),
-      needsPin = asks(first);
+      withPin = needsPin(first, name);
     if (seenBefore(first, b.key)) return;
-    if (first.phase === 'off' && !WHEN_OFF.includes(name)) throw new Problem('Turn on your check-ins first.', 409);
-    if (needsPin && !b.pin) return json({ needsPin: true });
-    if (needsPin) await checkPin(env, id, b.pin, now);
+    const refused = refusal(first, name, now);
+    if (refused) throw new Problem(refused, 409);
+    if (withPin && !b.pin) return json({ needsPin: true });
+    if (withPin) await checkPin(env, id, b.pin, now);
     const plan = words(b.plan, 200),
       more = words(b.more, 300);
     await change(
@@ -801,9 +789,9 @@ const post = {
       now,
       s =>
         once(s, b.key, () =>
-          asks(s) && !needsPin
+          needsPin(s, name) && !withPin
             ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' }
-            : actions[name](s, now, b)
+            : act(s, name, now, b)
         ),
       (d, s, before) => {
         if (name === 'startTimer') {
@@ -922,7 +910,7 @@ const post = {
     for (const p of others) await change(env, p.id, now, s => between.leave(s, now, { person: id }));
     // Real contacts are told they are no longer needed. Those messages outlive the account.
     if ((await load(env, id)).state.contacts.some(c => c.user)) {
-      await change(env, id, now, s => actions.contacts(s, now, { list: s.contacts.filter(c => !c.user) }));
+      await change(env, id, now, s => act(s, 'contacts', now, { list: s.contacts.filter(c => !c.user) }));
     }
     await removePerson(env, id);
     return json({ setup: true }, 200, { 'set-cookie': setCookie('', 0) });
@@ -934,40 +922,25 @@ async function contactView(env, req, b, now) {
   const [who, i, run, sig] = String(req.headers.get('x-link') || '').split('.');
   if (!sig || !same(sig, await seal(env, `contact:${who}.${i}.${run}`)))
     throw new Problem('This link is not right. Open it again from the message.', 404);
-  const at = +i,
+  const id = +i,
     r = +run,
     owner = +who;
-  const ended = { error: 'This alert has ended.' };
-  if (b)
-    await change(env, owner, now, s =>
-      once(
-        s,
-        b.key,
-        () =>
-          onRun(s, r, t =>
-            t.run === r || b.action === 'undo'
-              ? rules.contact(t, now, { i: at, action: b.action, news: b.news })
-              : ended
-          ) || ended
-      )
-    );
-  else
-    await change(env, owner, now, s =>
-      onRun(s, r, t => (t.run === r && isLive(t) && t.told.includes(at) && unopened(t, at) ? open(t, at) : null))
-    );
+  await change(env, owner, now, s =>
+    b ? once(s, b.key, () => contactActs(s, r, now, { id, action: b.action, news: b.news })) : opened(s, r, id)
+  );
   const row = await load(env, owner);
   if (!row) throw new Problem('This alert has ended.', 404);
   const s = row.state,
     t = trackOf(s, r),
-    live = !!t && t.run === r && isLive(t) && t.told.includes(at),
-    you = s.contacts[at]?.name || '';
+    me = s.contacts.find(c => c.id === id),
+    { live, canUndo, handling, cant } = t ? describeTo(t, r, id, now) : {};
   const out = {
     now,
     name: s.name,
-    you,
-    live,
+    you: me?.name || '',
+    live: !!live,
     zone: s.tz,
-    canUndo: !live && !!t && t.undo?.by === at && t.undo.state.run === r && t.undo.until > now,
+    canUndo: !!canUndo,
     pausedUntil: s.phase === 'paused' && s.run === r ? s.pausedUntil : 0
   };
   if (!live) {
@@ -990,15 +963,15 @@ async function contactView(env, req, b, now) {
   return {
     ...out,
     test: !!t.quick,
-    pretend: !s.contacts[at].user,
+    pretend: !me.user,
     sos: t.sos,
     timer: !!t.timer,
     dueAt: t.due,
     updates: UPDATES,
     last: s.last || 0,
     seen,
-    handling: t.phase === 'handling' ? (t.handler === at ? 'you' : s.contacts[t.handler].name) : '',
-    cant: t.cant.includes(at),
+    handling,
+    cant,
     phone: d.phone || '',
     addr: d.addr || '',
     med: d.med || '',

@@ -288,7 +288,8 @@ using('answering needs the PIN during an alert, or whenever the person chooses t
   assert.equal(await needs('postpone', { minutes: 30 }), false);
   assert.equal(await needs('addTime'), false);
   await a.act('sos');
-  for (const action of ['checkIn', 'endTimer', 'addTime', 'postpone']) assert.equal(await needs(action), true, action);
+  for (const action of ['checkIn', 'endTimer', 'addTime']) assert.equal(await needs(action), true, action);
+  assert.equal((await a.act('postpone', { minutes: 30 })).status, 409); // no PIN is asked for when it can't be done
   await a.act('checkIn', { pin: PIN });
   await a.act('method', { method: 'pin', pin: PIN });
   for (const action of ['checkIn', 'endTimer', 'addTime', 'postpone']) assert.equal(await needs(action), true, action);

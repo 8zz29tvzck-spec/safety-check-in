@@ -1,8 +1,9 @@
 // One person, their contacts and a clock, for testing the rules without a server.
 // It starts the way a real account does, and keeps only what a person or contact could notice: messages, what is on, and what is refused.
 import assert from 'node:assert/strict';
-import { actions as contactActions, clockText, open } from '../../src/rules.js';
-import { actions, advanceAll, anyLive, between, blank, nextStep, onRun, running } from '../../src/tracks.js';
+import { act, contactActs } from '../../src/allowed.js';
+import { clockText } from '../../src/rules.js';
+import { advanceAll, anyLive, between, blank, nextStep, opened, running } from '../../src/tracks.js';
 
 export const MIN = 60000,
   HOUR = 60 * MIN,
@@ -17,6 +18,7 @@ export class Person {
     this.s = blank(name, tz);
     this.sent = [];
     this.history = [];
+    this.ids = {};
     contacts.forEach((c, i) =>
       typeof c === 'string' ? this.joins(c, i + 2) : this.act('contacts', { list: [...this.s.contacts, c] })
     );
@@ -30,18 +32,18 @@ export class Person {
     this.s = out.state || s;
     for (const c of [].concat(out.cancel || []))
       for (const m of this.sent)
-        if (m.run === c.run && (c.all || !['clear', 'clearBy'].includes(m.kind))) m.stopped = true;
+        if (
+          (c.person ? m.person === c.person : m.run === c.run) &&
+          (c.person || c.all || !['clear', 'clearBy'].includes(m.kind))
+        )
+          m.stopped = true;
     const sent = (out.messages || []).map(m => ({ ...m, at: this.now, to: m.to === 'user' ? 'Alex' : m.who }));
     this.sent.push(...sent);
     this.history.push(...(out.events || []));
     return { ...out, sent };
   }
   try(name, extra = {}) {
-    return this.#run(s =>
-      s.phase === 'off' && !['begin', 'contacts', 'method', 'asks'].includes(name)
-        ? { error: 'Turn on your check-ins first.' }
-        : actions[name](s, this.now, extra)
-    );
+    return this.#run(s => act(s, name, this.now, extra));
   }
   act(name, extra) {
     const out = this.try(name, extra);
@@ -55,13 +57,7 @@ export class Person {
   }
   // What a contact taps in the newest alert they were sent, or an older one.
   tryAs(who, action, { news, link = this.linkOf(who) } = {}) {
-    const i = this.s.contacts.findIndex(c => c.name === who);
-    return this.#run(
-      s =>
-        onRun(s, link, t => contactActions.contact(t, this.now, { i, action, news })) || {
-          error: 'This alert has ended.'
-        }
-    );
+    return this.#run(s => contactActs(s, link, this.now, { id: this.idOf(who), action, news }));
   }
   says(who, action, extra) {
     const out = this.tryAs(who, action, extra);
@@ -74,9 +70,13 @@ export class Person {
     return out.error;
   }
   linkOf = who => this.sent.findLast(m => m.to === who && m.run)?.run ?? this.s.run;
+  // Remembered after they leave, because their old links still exist.
+  idOf(who) {
+    for (const c of this.s.contacts) this.ids[c.name] = c.id;
+    return this.ids[who];
+  }
   opens(who) {
-    const i = this.s.contacts.findIndex(c => c.name === who);
-    this.#run(s => onRun(s, this.linkOf(who), t => open(t, i)));
+    this.#run(s => opened(s, this.linkOf(who), this.idOf(who)));
   }
   joins(name, person) {
     const out = this.#run(s => between.join(s, this.now, { person, name }));
