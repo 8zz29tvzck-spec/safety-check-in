@@ -43,8 +43,9 @@ function draw(d) {
   const steps = d.sos ? [`Call ${d.name} now. They asked for help, so treat this as real.`, 'If you can\'t reach them, go to them or send someone nearby, if it is safe.', 'If they are in danger, or you strongly suspect it, call 000. This app does not call for you.']
     : [`Call ${d.name}. A missed ${d.timer ? 'timer' : 'check-in'} may be a mistake.`, 'If there is no answer, ask someone nearby to look, or go yourself if it is safe.', 'If they are in danger, or you strongly suspect it, call 000 and ask for police. This app does not call for you.'];
   $('steps').replaceChildren(...steps.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
-  show($('noteBox'), !!(d.plan || d.note));
-  $('noteHead').textContent = d.plan ? `${d.name}'s plan` : d.note ? `${d.name}'s note, ${when(d.note.at)}` : ''; $('note').textContent = d.plan ? [d.plan, d.more].filter(Boolean).join('. ') : d.note?.text || '';
+  const plan = [d.plan, d.more].filter(Boolean).join('. ').replace(/\.$/, '');
+  show($('planBox'), !!plan); $('plan').textContent = plan && !d.timer ? `${plan}. The timer was set to end ${when(d.planEnds)}.` : plan;
+  show($('noteBox'), !!d.note); $('noteHead').textContent = d.note ? `${d.name}'s note, ${when(d.note.at)}` : ''; $('note').textContent = d.note?.text || '';
   const facts = [['Phone', d.phone], [d.sos ? 'Asked for help' : d.timer ? 'Timer ended' : 'Missed', `${when(d.dueAt)}, ${ago(now - d.dueAt)}`], ['Last check-in', d.last ? when(d.last) : 'None yet'], ['App last opened', d.seen ? when(d.seen) : ''], ['Address', d.addr], ['Medical notes', d.med], ['Getting in', d.access], ['Needs care', d.care]].filter(f => f[1]);
   $('facts').replaceChildren(...facts.map(f => row(...f)));
   $('updates').replaceChildren(...d.updates.map(t => { const b = document.createElement('button'); b.type = 'button'; b.className = 'card'; b.textContent = t; b.onclick = () => act({ action: 'news', news: t }, `Sent: ${t}.`); return b; }));

@@ -9,8 +9,8 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(() => browser.close());
 // A phone with the app on it. Notifications are pretend, because browsers without a screen can't receive them.
-async function open(r) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Australia/Sydney', locale: 'en-AU', serviceWorkers: 'block' });
+async function open(r, zone = 'Australia/Sydney') {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: zone, locale: 'en-AU', serviceWorkers: 'block' });
   await context.route(/github\.io/, x => x.abort());
   await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   const p = await context.newPage(), errors = []; p.on('pageerror', e => errors.push(e.message)); p.errors = errors; r.phones.push(p);
@@ -19,8 +19,8 @@ async function open(r) {
   p.home = async () => { await p.goto(r.base); await p.locator('#screen h1').waitFor(); };
   return p;
 }
-async function alex(r) {
-  const p = await open(r); await p.home();
+async function alex(r, zone) {
+  const p = await open(r, zone); await p.home();
   await p.api('setup', { code: CODE, pin: PIN, name: 'Alex', time: '09:00', grace: 30, tz: 'Australia/Sydney' }); await p.home();
   return p;
 }
@@ -35,7 +35,7 @@ describe('journeys', { concurrency: 4 }, () => {
 using('someone signs up with their code and sees their next check-in', async r => {
   const p = await open(r); await p.home(); await p.getByLabel('Your code').fill(CODE); await p.press('Continue');
   await p.getByLabel('Your first name').fill('Alex'); await p.getByLabel('Choose a PIN').fill(PIN); await p.getByLabel('Type the PIN again').fill(PIN); await p.press('Set up');
-  await heading(p, /9:00 am/); assert.equal((await p.api('status')).name, 'Alex');
+  await heading(p, /9:00 am/); assert.equal((await p.api('status')).name, 'Alex'); assert.equal(await p.getByText('0', { exact: true }).count(), 0);
 });
 using('help can be asked for from a quick test\'s alert, and the contact sees a real one', async r => {
   const p = await alex(r); await p.api('act', { action: 'quickTest' }); await r.minutes(6); await p.home(); await heading(p, /Kim has been alerted/);
@@ -87,6 +87,33 @@ using('a phone whose notifications are not linked to it links itself', async r =
   }, sub);
   await p.home(); await p.api('setup', { code: CODE, pin: PIN, name: 'Alex', time: '09:00', grace: 30, tz: 'Australia/Sydney' }); const linked = p.waitForResponse(/api\/subscribe/); await p.home(); await linked;
   assert.equal((await p.api('status')).linked, true);
+});
+using('someone whose phone is in another time zone is asked, and can move their check-ins there', async r => {
+  const p = await alex(r, 'Australia/Perth'); await p.getByText('Your phone is on Perth time').waitFor(); await p.press('Change to Perth time');
+  await p.getByRole('button', { name: /Perth time/, pressed: true }).waitFor(); await p.press('Save'); await p.getByLabel('PIN', { exact: true }).fill(PIN); await p.press('Continue'); await p.getByText('Schedule saved.').waitFor();
+  const d = await p.api('status'); assert.equal(d.tz, 'Australia/Perth'); await p.home(); await heading(p, /9:00 am/); assert.equal(await p.getByText('Your phone is on').count(), 0);
+});
+using('someone can keep their usual time zone while away, and is not asked again', async r => {
+  const p = await alex(r, 'Australia/Perth'); await p.press('Keep Sydney time'); await p.getByText('Your phone is on').waitFor({ state: 'detached' }); await p.home(); assert.equal(await p.getByText('Your phone is on').count(), 0);
+  await p.goto(`${r.base}/#schedule`); await p.reload(); await p.getByRole('button', { name: /Sydney time/, pressed: true }).waitFor(); // saving other changes doesn't move it
+  assert.equal((await p.api('status')).tz, 'Australia/Sydney');
+});
+using('a phone that keeps the same time as the check-ins is not asked about its time zone', async r => {
+  const p = await alex(r, 'Australia/Melbourne'); await heading(p, /9:00 am/); assert.equal(await p.getByText('Your phone is on').count(), 0);
+});
+using('a contact sees the trip plan and the note when a check-in is missed during a timer', async r => {
+  const p = await alex(r), { due } = (await p.api('status')).main; await r.setNow(due - 5 * 60000); await p.api('act', { action: 'startTimer', minutes: 60, plan: 'River track', more: 'Blue car' }); await p.api('note', { text: 'Phone is low' });
+  await r.minutes(36); const c = await open(r); await c.goto(r.base + (await p.api('status')).messages.find(m => /missed a check-in/.test(m.title)).link);
+  await heading(c, 'Alex missed a check-in'); await c.getByText('River track. Blue car. The timer was set to end').waitFor(); await c.getByText('Phone is low').waitFor();
+});
+using('someone whose checks are failing is told on their home screen', async r => {
+  const p = await alex(r); await r.db.prepare('UPDATE people SET failed = ?').bind(r.now - 10 * 60000).run(); await p.home(); await p.getByText('Your check-ins are not working').waitFor();
+});
+using('someone whose record cannot be read is told so, not that they are offline', async r => {
+  const p = await alex(r); await r.db.prepare("UPDATE people SET state = '{'").run(); await p.goto(r.base); await p.getByText(/nobody will be alerted by them/).waitFor(); assert.equal(await p.getByText('No connection').count(), 0);
+});
+using('someone whose record is damaged while the app is open is told so too', async r => {
+  const p = await alex(r); await r.db.prepare("UPDATE people SET state = '{'").run(); await p.getByText(/nobody will be alerted by them/).waitFor({ timeout: 15000 }); assert.equal(await p.getByText('No connection').count(), 0);
 });
 using('a lost phone can be signed out from Settings', async r => {
   const p = await alex(r), lost = await alex(r); await p.goto(`${r.base}/#account`); await p.reload(); await p.press('Sign out the other phone'); await p.getByLabel('PIN', { exact: true }).fill(PIN); await p.press('Continue');

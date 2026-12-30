@@ -1,5 +1,5 @@
-import { TIMING, UPDATES, actions as rules, clockText, isLive, nextDue, open, unopened } from './rules.js';
-import { MOST_CONTACTS, actions, advanceAll, anyLive, between, blank, nextStep, onRun, running, trackOf } from './tracks.js';
+import { TIMING, UPDATES, actions as rules, clockText, goodZone, isLive, nextDue, open, unopened } from './rules.js';
+import { MOST_CONTACTS, actions, advanceAll, anyLive, between, blank, nextStep, onRun, planFor, planNeeded, running, trackOf } from './tracks.js';
 import { allowedEndpoint, b64, encrypt, publicKey, signToken } from './push.js';
 import app from './app.html';
 import contact from './contact.html';
@@ -42,6 +42,20 @@ async function tryLock(env, name, now, most, test, wrong) {
   return found;
 }
 const forgetTries = (env, now) => env.DB.prepare("DELETE FROM meta WHERE k LIKE 'try:%' AND json_extract(v, '$.at') < ?").bind(now - HOUR).run();
+// Once a day, deletes what nobody needs any more. A phone's sign-in ends a year after it was last used, unless it still gets notifications: a contact may never need to open the app.
+const DAY = 24 * HOUR, KEEP_DAYS = 30;
+async function cleanUp(env, now) {
+  if (now - (+await getMeta(env, 'last_clean') || 0) < DAY) return;
+  const old = now - KEEP_DAYS * DAY;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM outbox WHERE created < ? AND status != 'pending'").bind(old),
+    env.DB.prepare('DELETE FROM events WHERE at < ?').bind(old),
+    env.DB.prepare('DELETE FROM invites WHERE created < ?').bind(old),
+    env.DB.prepare('DELETE FROM devices WHERE COALESCE(seen, created) < ? AND token_hash NOT IN (SELECT device FROM subs WHERE device IS NOT NULL)').bind(now - 366 * DAY),
+    env.DB.prepare("DELETE FROM meta WHERE k LIKE 'jwt:%' AND json_extract(v, '$.until') < ?").bind(now)
+  ]);
+  await setMeta(env, 'last_clean', now);
+}
 // Wrong codes are counted for each place they come from, so nobody can lock everyone else out. One home usually shares the first half of an IPv6 address.
 async function placeOf(env, req) {
   const ip = req.headers.get('cf-connecting-ip') || '';
@@ -70,22 +84,29 @@ const findCode = (env, code, now, place) => tryLock(env, `code:${place}`, now, 2
 // Emergency details, notes and trip plans are encrypted before they are saved.
 const LIMITS = { phone: 20, addr: 160, med: 300, access: 200, care: 300 };
 const vault = async env => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`details:${env.APP_SECRET}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
-async function readDetails(env, id) {
-  const saved = JSON.parse(await env.DB.prepare('SELECT details FROM people WHERE id = ?').bind(id).first('details') || 'null');
+async function openDetails(env, text) {
+  const saved = JSON.parse(text || 'null');
   if (!saved) return {};
   const raw = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw(saved.iv) }, await vault(env), raw(saved.data))));
 }
-async function changeDetails(env, id, step) {
-  const d = await readDetails(env, id), iv = crypto.getRandomValues(new Uint8Array(12));
-  step(d);
-  const data = b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await vault(env), new TextEncoder().encode(JSON.stringify(d))));
-  await env.DB.prepare('UPDATE people SET details = ? WHERE id = ?').bind(JSON.stringify({ iv: b64(iv), data }), id).run();
+// Details that can't be read must not stop an alert from being seen or answered, so they count as empty, and the person is asked to add them again.
+async function readDetails(env, { id, details }) {
+  try { return await openDetails(env, details); } catch (e) { console.error(id, 'details', e.stack || e); return { lost: true }; }
+}
+async function sealDetails(env, d) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), data = b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await vault(env), new TextEncoder().encode(JSON.stringify(d))));
+  return JSON.stringify({ iv: b64(iv), data });
 }
 
+// One person's record. If it is damaged, only they are affected.
+function readState({ id, state }) { try { const s = JSON.parse(state); if (!Array.isArray(s.contacts)) throw new Error('No contacts list'); return s; } catch (e) { console.error(id, 'state', e.stack || e); return null; } }
 async function load(env, id) {
-  const row = await env.DB.prepare('SELECT state, version FROM people WHERE id = ?').bind(id).first();
-  return row && { id, state: JSON.parse(row.state), version: row.version };
+  const row = await env.DB.prepare('SELECT id, state, version, details, failed, seen FROM people WHERE id = ?').bind(id).first();
+  if (!row) return null;
+  const state = readState(row);
+  if (!state) throw new Problem('These saved check-ins can\'t be read, so nobody will be alerted by them. Tell whoever runs this test. If someone may need help, call them.', 409);
+  return { ...row, state };
 }
 
 async function linkFor(env, owner, contact, run) {
@@ -93,10 +114,10 @@ async function linkFor(env, owner, contact, run) {
   return `/c#${id}.${await seal(env, `contact:${id}`)}`;
 }
 
-// Saves the new state and its messages together, and only if nobody else changed the state first.
-async function save(env, before, s, out, now) {
+// Saves the new state, private details and messages together, and only if nobody else changed them first.
+async function save(env, before, s, out, now, details = before.details) {
   const { id } = before, writer = crypto.randomUUID(), guard = `EXISTS (SELECT 1 FROM people WHERE id = ${+id} AND writer = ?)`, work = [], due = nextStep(s);
-  work.push(env.DB.prepare('UPDATE people SET state = ?, version = version + 1, writer = ?, next_at = ? WHERE id = ? AND version = ?').bind(JSON.stringify(s), writer, due < Infinity ? due : null, id, before.version));
+  work.push(env.DB.prepare('UPDATE people SET state = ?, details = ?, version = version + 1, writer = ?, next_at = ?, failed = ? WHERE id = ? AND version = ?').bind(JSON.stringify(s), details, writer, due < Infinity ? due : null, due > now ? null : before.failed, id, before.version));
   for (const c of [].concat(out.cancel || [])) work.push(env.DB.prepare(`UPDATE outbox SET status = 'cancelled' WHERE status = 'pending' AND owner = ? AND run = ? ${c.all ? '' : "AND kind NOT IN ('clear', 'clearBy')"} AND ${guard}`).bind(id, c.run, writer));
   for (const m of out.messages || []) {
     // A pretend contact's message goes to the user, marked TEST. A real contact's goes to their own phone.
@@ -108,17 +129,24 @@ async function save(env, before, s, out, now) {
   return done[0].meta.changes === 1;
 }
 
-async function change(env, id, now, step) {
-  for (let i = 0; i < 5; i++) {
+// step changes the state. edit, if given, changes the private details in the same save.
+async function change(env, id, now, step, edit) {
+  for (let i = 0; i < 10; i++) {
     const before = await load(env, id);
     if (!before) throw new Problem('That account no longer exists.', 409);
     const s = structuredClone(before.state), out = step(s);
     if (!out) return null;
     if (out.error) throw new Problem(out.error, 409);
-    if (await save(env, before, out.state || s, out, now)) return out;
+    const after = out.state || s; let sealed;
+    if (edit) {
+      const details = await readDetails(env, before), was = JSON.stringify(details); edit(details, after, before.state);
+      if (JSON.stringify(details) !== was) sealed = await sealDetails(env, details);
+    }
+    if (await save(env, before, after, out, now, sealed)) return out;
   }
   throw new Problem('The server is busy. Try again.', 503);
 }
+const changeDetails = (env, id, now, edit) => change(env, id, now, () => ({}), edit);
 
 // The app names each change, so it can safely send one again when it doesn't hear back.
 const seenBefore = (s, key) => !!key && !!s.keys?.includes(key);
@@ -130,11 +158,23 @@ function once(s, key, step) {
 }
 
 async function tick(env, now) {
-  const due = (await env.DB.prepare('SELECT id FROM people WHERE next_at <= ? ORDER BY next_at LIMIT 8').bind(now).all()).results;
+  const due = (await env.DB.prepare('SELECT id FROM people WHERE next_at <= ? ORDER BY next_at LIMIT ?').bind(now, MOST_PEOPLE * 2).all()).results;
   // One person's problem must not stop anyone else's alerts.
-  for (const { id } of due) try { await change(env, id, now, s => nextStep(s) <= now ? advanceAll(s, now) : null); } catch (e) { console.error(id, e.stack || e); }
+  for (const { id } of due) try { await change(env, id, now, s => nextStep(s) <= now ? advanceAll(s, now) : null); } catch (e) { console.error(id, e.stack || e); await failing(env, id, now).catch(x => console.error(id, x.stack || x)); }
   await flush(env, now);
 }
+// Notes when a person's checks began to fail. The next good save clears it. If it lasts, they and whoever runs the server (the first account) are told once a day.
+const FAILING_FOR = 3 * MIN;
+async function failing(env, id, now) {
+  const since = await env.DB.prepare('UPDATE people SET failed = COALESCE(failed, ?) WHERE id = ? RETURNING failed').bind(now, id).first('failed');
+  if (since == null || now - since < FAILING_FOR) return;
+  const runner = await env.DB.prepare('SELECT MIN(id) AS id FROM people').first('id');
+  const tell = { [runner]: ['One person\'s check-ins are not working', `The checks for account ${id} are failing, so nobody will be alerted for them. The server's log says why.`], [id]: ['Your check-ins are not working', 'The server can\'t run your checks, so nobody will be alerted for you. Tell someone you trust another way to reach you.'] };
+  for (const [person, [title, body]] of Object.entries(tell)) await tellOnce(env, +person, -id, title, body, now);
+}
+// These messages count down from -1, because every other number belongs to a real message (see save).
+const tellOnce = (env, person, run, title, body, now) => env.DB.prepare(`INSERT INTO outbox (id, owner, person, run, kind, title, body, link, created, next_try)
+  SELECT MIN(0, COALESCE((SELECT MIN(id) FROM outbox), 0)) - 1, ?1, ?1, ?2, 'stuck', ?3, ?4, '/', ?5, ?5 WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE person = ?1 AND kind = 'stuck' AND run = ?2 AND created > ?5 - ${DAY})`).bind(person, run, title, body, now).run();
 
 async function token(env, audience, now) {
   const k = `jwt:${audience}`, saved = JSON.parse(await getMeta(env, k) || 'null');
@@ -163,15 +203,18 @@ async function flush(env, now) {
   const due = (await env.DB.prepare("SELECT id, person FROM outbox WHERE status = 'pending' AND next_try <= ? ORDER BY tries, created, id LIMIT 8").bind(now).all()).results;
   if (!due.length) return;
   const all = (await env.DB.prepare('SELECT person, endpoint, p256dh, auth FROM subs ORDER BY created DESC').all()).results;
-  for (const { id, person } of due) {
-    const subs = all.filter(x => x.person === person).slice(0, 2);
-    const m = await env.DB.prepare("UPDATE outbox SET tries = tries + 1, next_try = ?1 + 60000 * MIN(tries + 1, 5) - 5000 WHERE id = ?2 AND status = 'pending' AND next_try <= ?1 RETURNING *").bind(now, id).first();
-    if (!m) continue;
-    let sent = 0, error = subs.length ? '' : 'No phone has notifications turned on';
-    for (const sub of subs) try { await sendOne(env, sub, { id: m.id, title: m.title, body: m.body, link: m.link }, now); sent++; } catch (e) { error = String(e.message || e); }
-    if (sent) await env.DB.prepare("UPDATE outbox SET status = 'sent', sent_at = ?, error = NULL WHERE id = ? AND status = 'pending'").bind(now, id).run();
-    else await env.DB.prepare('UPDATE outbox SET error = ? WHERE id = ?').bind(error.slice(0, 300), id).run();
-  }
+  // Each person's messages go in order. Different people's go at the same time, so one slow phone holds up nobody else.
+  // Three people with two phones each is the most connections Cloudflare allows at once.
+  const people = [...new Set(due.map(m => m.person))];
+  await Promise.all([1, 2, 3].map(async () => { for (let p; (p = people.shift()) !== undefined;) for (const m of due) if (m.person === p) try { await deliver(env, m.id, all.filter(x => x.person === p).slice(0, 2), now); } catch (e) { console.error(m.id, e.stack || e); } }));
+}
+async function deliver(env, id, subs, now) {
+  const m = await env.DB.prepare("UPDATE outbox SET tries = tries + 1, error = NULL, next_try = ?1 + 60000 * MIN(tries + 1, 5) - 5000 WHERE id = ?2 AND status = 'pending' AND next_try <= ?1 RETURNING *").bind(now, id).first();
+  if (!m) return;
+  const tries = await Promise.allSettled(subs.map(sub => sendOne(env, sub, { id: m.id, title: m.title, body: m.body, link: m.link }, now)));
+  if (tries.some(t => t.status === 'fulfilled')) return env.DB.prepare("UPDATE outbox SET status = 'sent', sent_at = ?, error = NULL WHERE id = ? AND status = 'pending'").bind(now, id).run();
+  const error = tries.length ? String(tries.at(-1).reason?.message || tries.at(-1).reason) : 'No phone has notifications turned on';
+  await env.DB.prepare('UPDATE outbox SET error = ? WHERE id = ?').bind(error.slice(0, 300), id).run();
 }
 
 const cookie = req => (req.headers.get('cookie') || '').match(/(?:^|; )__Host-d=([\w-]{43})/)?.[1];
@@ -189,27 +232,29 @@ function showTrack(s, t) {
     handler: live && t.handler >= 0 ? s.contacts[t.handler].name : ''
   };
 }
+// When this person's checks began to fail, or 0. One bad minute doesn't count.
+const stuckSince = (row, now) => row.failed && now - row.failed >= FAILING_FOR ? row.failed : 0;
 async function view(env, { person: id, device }, now) {
-  const [row, last, events, msgs, subs, details, people, invites, devices, link] = await Promise.all([
+  const [row, last, events, msgs, subs, people, invites, devices, link] = await Promise.all([
     load(env, id), getMeta(env, 'last_run'),
     env.DB.prepare('SELECT at, text FROM events WHERE person = ? ORDER BY id DESC LIMIT 60').bind(id).all(),
-    env.DB.prepare("SELECT person, title, body, link, status, tries, error, created, sent_at FROM outbox WHERE (owner = ?1 OR person = ?1) AND status != 'cancelled' ORDER BY created DESC, id DESC LIMIT 40").bind(id).all(),
-    env.DB.prepare('SELECT DISTINCT person FROM subs').all(), readDetails(env, id),
-    env.DB.prepare('SELECT id, name, state FROM people WHERE id != ?').bind(id).all(),
+    env.DB.prepare(`SELECT person, title, body, link, status, tries, error, created, sent_at FROM outbox WHERE id IN (${['owner', 'person'].map(c => `SELECT id FROM (SELECT id FROM outbox WHERE ${c} = ?1 AND status != 'cancelled' ORDER BY created DESC, id DESC LIMIT 40)`).join(' UNION ')}) ORDER BY created DESC, id DESC LIMIT 40`).bind(id).all(),
+    env.DB.prepare('SELECT DISTINCT person FROM subs').all(),
+    env.DB.prepare('SELECT id, name, state, failed FROM people WHERE id != ?').bind(id).all(),
     env.DB.prepare("SELECT id, name, status, created FROM invites WHERE owner = ? AND status IN ('sent', 'agreed', 'declined') ORDER BY id").bind(id).all(),
     env.DB.prepare('SELECT rowid AS id, label, seen, created, token_hash = ?2 AS here FROM devices WHERE person = ?1 ORDER BY here DESC, seen DESC').bind(id, device).all(),
     env.DB.prepare('SELECT 1 AS yes FROM subs WHERE person = ? AND device = ?').bind(id, device).first()
   ]);
-  const s = row.state, { plan, more, ...mine } = details, timing = TIMING.normal, phones = new Set(subs.results.map(x => x.person)), nameOf = p => s.contacts.find(c => c.user === p)?.name || 'a contact';
+  const s = row.state, { plan, more, lost = false, ...mine } = await readDetails(env, row), timing = TIMING.normal, phones = new Set(subs.results.map(x => x.person)), nameOf = p => s.contacts.find(c => c.user === p)?.name || 'a contact';
   const watching = [];
   for (const p of people.results) {
-    const o = JSON.parse(p.state), i = o.contacts.findIndex(c => c.user === id);
+    const o = readState(p), i = o ? o.contacts.findIndex(c => c.user === id) : -1;
     if (i < 0) continue;
     const t = [o, o.side].find(x => x && isLive(x) && x.told.includes(i));
-    watching.push({ id: p.id, name: p.name, alert: t ? await linkFor(env, p.id, i, t.run) : '', test: !!t?.quick, handling: !!t && t.phase === 'handling' && t.handler === i, paused: o.phase === 'paused' ? o.pausedUntil : 0, off: o.phase === 'off', asked: o.ask?.person === id && now - o.ask.at < 60 * MIN ? o.ask.at : 0, noAsks: !!o.noAsks });
+    watching.push({ id: p.id, name: p.name, stuck: stuckSince(p, now), alert: t ? await linkFor(env, p.id, i, t.run) : '', test: !!t?.quick, handling: !!t && t.phase === 'handling' && t.handler === i, paused: o.phase === 'paused' ? o.pausedUntil : 0, off: o.phase === 'off', asked: o.ask?.person === id && now - o.ask.at < 60 * MIN ? o.ask.at : 0, noAsks: !!o.noAsks });
   }
   return {
-    now, id, lastRun: +last || 0, phones: phones.has(id) ? 1 : 0, linked: !!link, devices: devices.results.map(x => ({ id: x.id, label: x.label || 'Phone', seen: x.seen || 0, here: !!x.here })), name: s.name, tz: s.tz, last: s.last || 0, watching, noAsks: !!s.noAsks, ask: s.ask || null, most: MOST_CONTACTS,
+    now, id, lastRun: +last || 0, stuck: stuckSince(row, now), detailsLost: lost, phones: phones.has(id) ? 1 : 0, linked: !!link, devices: devices.results.map(x => ({ id: x.id, label: x.label || 'Phone', seen: x.seen || 0, here: !!x.here })), name: s.name, tz: s.tz, last: s.last || 0, watching, noAsks: !!s.noAsks, ask: s.ask || null, most: MOST_CONTACTS,
     contacts: s.contacts.map(c => c.user ? { ...c, ready: phones.has(c.user) } : c),
     invites: invites.results.map(i => ({ ...i, status: i.status !== 'declined' && i.created < now - INVITE_DAYS * 1440 * MIN ? 'expired' : i.status })),
     plan: { time: s.time, grace: s.grace, every: s.every || 0, days: s.days || null, quiet: s.quiet || null, method: s.method || 'tap' },
@@ -228,13 +273,14 @@ const ALWAYS_PIN = ['pause', 'settings', 'contacts', 'method', 'stop'], METHOD_P
 const WHEN_OFF = ['begin', 'contacts', 'method', 'asks'];
 
 async function addPerson(env, now, { name, tz, hash, pin }) {
-  try { new Intl.DateTimeFormat('en-AU', { timeZone: tz }); if (!tz) throw 0; } catch { throw new Problem('Your time zone was not recognised.'); }
+  if (!goodZone(tz)) throw new Problem('Your time zone was not recognised.');
   const id = await env.DB.prepare("INSERT INTO people (name, code, pin, state, created) VALUES (?, ?, '', ?, ?) RETURNING id").bind(name, hash, JSON.stringify(blank(name, tz)), now).first('id');
   await env.DB.prepare('UPDATE people SET pin = ? WHERE id = ?').bind(await pinSeal(env, id, pin), id).run();
   return id;
 }
+// Messages still on their way to other people are kept until they are sent or two hours old.
 async function removePerson(env, id) {
-  await env.DB.batch([['people', 'id'], ['devices', 'person'], ['subs', 'person'], ['events', 'person'], ['invites', 'owner'], ['outbox', 'owner'], ['outbox', 'person']].map(([t, c]) => env.DB.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).bind(id)));
+  await env.DB.batch([['people', 'id'], ['devices', 'person'], ['subs', 'person'], ['events', 'person'], ['invites', 'owner'], ['outbox', 'person'], ['outbox', "status != 'pending' AND owner"]].map(([t, c]) => env.DB.prepare(`DELETE FROM ${t} WHERE ${c} = ?`).bind(id)));
 }
 // Signed-in phones. Each has its own secret, which only that phone holds.
 const YEAR = 31536000, setCookie = (t, age = YEAR) => `__Host-d=${t}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Strict`;
@@ -307,19 +353,17 @@ const post = {
     if (first.phase === 'off' && !WHEN_OFF.includes(name)) throw new Problem('Turn on your check-ins first.', 409);
     if (needsPin && !b.pin) return json({ needsPin: true });
     if (needsPin) await checkPin(env, id, b.pin, now);
-    let before;
-    const plan = name === 'startTimer' && words(b.plan, 200), more = name === 'startTimer' && words(b.more, 300);
-    if (name === 'startTimer' && !running(first)) await changeDetails(env, id, d => { d.plan = plan; d.more = more; });
-    await change(env, id, now, s => once(s, b.key, () => { before = s.run; return asks(s) && !needsPin ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' } : actions[name](s, now, b); }));
-    const s = (await load(env, id)).state;
-    if (name === 'startTimer' && b.keep && plan) await changeDetails(env, id, d => { d.saved = [{ name: plan, more, minutes: +b.minutes }, ...(d.saved || []).filter(x => x.name !== plan)].slice(0, 5); });
-    // A note lasts until the next check-in, and a trip plan until its timer is over.
-    const d = await readDetails(env, id), checked = name === 'checkIn' && s.run !== before;
-    if ((checked && d.note) || (!s.side && d.plan !== undefined)) await changeDetails(env, id, x => { if (checked) delete x.note; if (!s.side) { delete x.plan; delete x.more; } });
+    const plan = words(b.plan, 200), more = words(b.more, 300);
+    await change(env, id, now, s => once(s, b.key, () => asks(s) && !needsPin ? { error: 'Your contacts have just been alerted. Check in again with your PIN.' } : actions[name](s, now, b)), (d, s, before) => {
+      if (name === 'startTimer') { d.plan = plan; d.more = more; if (b.keep && plan) d.saved = [{ name: plan, more, minutes: +b.minutes }, ...(d.saved || []).filter(x => x.name !== plan)].slice(0, 5); }
+      // A note lasts until the next check-in, and a trip plan until its timer is over.
+      if (name === 'checkIn' && s.run !== before.run) delete d.note;
+      if (!planNeeded(s)) { delete d.plan; delete d.more; }
+    });
   },
-  async details(env, { person: id }, b) { await changeDetails(env, id, d => { for (const k in LIMITS) d[k] = words(b[k], LIMITS[k]); }); },
-  async note(env, { person: id }, b, now) { const text = words(b.text, 300); await changeDetails(env, id, d => { if (text) d.note = { text, at: now }; else delete d.note; }); },
-  async forgetTimer(env, { person: id }, b) { await changeDetails(env, id, d => { d.saved = (d.saved || []).filter(x => x.name !== b.name); }); },
+  async details(env, { person: id }, b, now) { await changeDetails(env, id, now, d => { delete d.lost; for (const k in LIMITS) d[k] = words(b[k], LIMITS[k]); }); },
+  async note(env, { person: id }, b, now) { const text = words(b.text, 300); await changeDetails(env, id, now, d => { if (text) d.note = { text, at: now }; else delete d.note; }); },
+  async forgetTimer(env, { person: id }, b, now) { await changeDetails(env, id, now, d => { d.saved = (d.saved || []).filter(x => x.name !== b.name); }); },
   async pin(env, { person: id }, b, now) {
     goodPin(b.next);
     await checkPin(env, id, b.pin, now);
@@ -367,10 +411,10 @@ const post = {
     if (!b.pin) return json({ needsPin: true });
     await checkPin(env, id, b.pin, now);
     if (anyLive((await load(env, id)).state)) throw new Problem('An alert is active. Check in first.', 409);
-    const others = (await env.DB.prepare('SELECT id, state FROM people WHERE id != ?').bind(id).all()).results.filter(p => JSON.parse(p.state).contacts.some(c => c.user === id));
+    const others = (await env.DB.prepare('SELECT id, state FROM people WHERE id != ?').bind(id).all()).results.filter(p => readState(p)?.contacts.some(c => c.user === id));
     for (const p of others) await change(env, p.id, now, s => between.leave(s, now, { person: id }));
-    // Real contacts are told they are no longer needed, before everything is deleted.
-    if ((await load(env, id)).state.contacts.some(c => c.user)) { await change(env, id, now, s => actions.contacts(s, now, { list: s.contacts.filter(c => !c.user) })); await flush(env, now); }
+    // Real contacts are told they are no longer needed. Those messages outlive the account.
+    if ((await load(env, id)).state.contacts.some(c => c.user)) { await change(env, id, now, s => actions.contacts(s, now, { list: s.contacts.filter(c => !c.user) })); }
     await removePerson(env, id);
     return json({ setup: true }, 200, { 'set-cookie': setCookie('', 0) });
   }
@@ -396,16 +440,17 @@ async function contactView(env, req, b, now) {
     return end && end.kind !== 'reopened' && now - end.created < 1440 * MIN ? { ...out, clear: { text: end.body, at: end.created } } : out;
   }
   // Private details are sent only while this contact has an active alert.
-  const d = await readDetails(env, owner), seen = await env.DB.prepare('SELECT seen FROM people WHERE id = ?').bind(owner).first('seen');
+  const d = await readDetails(env, row), { seen } = row, plan = planFor(s, r);
   return {
     ...out, test: !!t.quick, pretend: !s.contacts[at].user, sos: t.sos, timer: !!t.timer, dueAt: t.due, updates: UPDATES, last: s.last || 0, seen,
     handling: t.phase === 'handling' ? (t.handler === at ? 'you' : s.contacts[t.handler].name) : '', cant: t.cant.includes(at),
-    phone: d.phone || '', addr: d.addr || '', med: d.med || '', access: d.access || '', care: d.care || '', note: d.note || null, plan: t.timer ? d.plan || '' : '', more: t.timer ? d.more || '' : ''
+    phone: d.phone || '', addr: d.addr || '', med: d.med || '', access: d.access || '', care: d.care || '', note: d.note || null, plan: plan && d.plan || '', more: plan && d.more || '', planEnds: plan?.ends || 0
   };
 }
 
 async function handle(req, env, ctx, now) {
   const url = new URL(req.url), path = url.pathname;
+  if (path === '/health') return health(env, now);
   if (!path.startsWith('/api/')) {
     const f = req.method === 'GET' && FILES[path];
     return f ? new Response(f[0], { headers: { ...HEADERS, 'content-type': `${f[1]}; charset=utf-8` } }) : new Response('Not found', { status: 404, headers: HEADERS });
@@ -419,7 +464,13 @@ async function handle(req, env, ctx, now) {
     try { body = JSON.parse(text); } catch { /* handled below */ }
     if (!body || typeof body !== 'object') throw new Problem('That request could not be read.');
   } else if (req.method !== 'GET') throw new Problem('Not allowed.', 405);
-  if (name === 'contact') { const v = await contactView(env, req, body, now); if (body) ctx.waitUntil(flush(env, now)); return json(v); }
+  const res = await answer(req, env, name, body, now);
+  // Messages go out after the reply, so a slow phone never slows a tap. Any that fail are tried again by the timer.
+  if (body) ctx.waitUntil(flush(env, now).catch(e => console.error(e.stack || e)));
+  return res;
+}
+async function answer(req, env, name, body, now) {
+  if (name === 'contact') return json(await contactView(env, req, body, now));
   if (body && Object.hasOwn(beforeSignIn, name)) return beforeSignIn[name](env, body, now, req);
   const me = await signedIn(env, req);
   if (!me) return json({ setup: true }, 401);
@@ -437,9 +488,14 @@ async function signedInCall(req, env, me, name, body, now) {
   if (name === 'status' && !body) return json({ ...await view(env, me, now), key: publicKey(JSON.parse(env.VAPID_KEY)) });
   if (!body || !Object.hasOwn(post, name)) throw new Problem('Not found.', 404);
   const early = await post[name](env, me, body, now, req);
-  if (early) return early;
-  await flush(env, now);
-  return json(await view(env, me, now));
+  return early || json(await view(env, me, now));
+}
+
+// For an outside monitor, because a timer that has stopped can't report itself. It says nothing about anyone.
+async function health(env, now) {
+  const last = +await getMeta(env, 'last_run') || 0, stuck = await env.DB.prepare('SELECT COUNT(*) AS n FROM people WHERE failed <= ?').bind(now - FAILING_FOR).first('n');
+  const problem = now - last > 5 * MIN ? 'The timer has stopped.' : stuck ? 'Some checks are failing.' : '';
+  return new Response(problem || 'ok', { status: problem ? 503 : 200, headers: HEADERS });
 }
 
 const clock = env => env.TEST_CLOCK ? getMeta(env, 'test_now').then(v => +v || Date.now()) : Date.now();
@@ -457,5 +513,6 @@ export default {
     await tick(env, now);
     await setMeta(env, 'last_run', now);
     await forgetTries(env, now);
+    await cleanUp(env, now);
   }
 };
