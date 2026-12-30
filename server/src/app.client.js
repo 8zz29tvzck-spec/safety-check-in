@@ -297,8 +297,9 @@ const left = t => { const s = Math.max(0, Math.ceil((t.alertAt - now()) / 1000))
 function alarmScreen(t) {
   const over = now() >= t.alertAt, next = d.contacts.slice(1).map(c => c.name), what = t === d.timer ? 'Your timer ended' : 'You missed a check-in';
   return [sky(T(t.phase === 'last' ? `Last warning. ${what}` : what), H('Are you OK?'), T(!t.first ? 'You have no contacts for us to alert.' : `If you don't answer, we alert ${t.first} at ${time(t.alertAt)}${next.length ? `, then ${and(next)}` : ''}.`)), roof(),
-    wall(h('div', { cls: 'door', role: 'timer' }, fan(), h('b', null, h('span', { id: 'count', 'data-over': String(over) }, over ? 'Now' : left(t)), h('small', null, !t.first ? 'since you were due' : over ? `alerting ${t.first}` : `until we alert ${t.first}`))), gap(),
-      btn('I\'m OK, check in', checkIn, 'ok'), btn('Get help now', () => go('help'), 'help'), !t.quick && t === d.main && btn('I need more time', () => go('more'), 'clear'), T('Due ', low(when(t.due)), '. This test can\'t sound an alarm on a locked iPhone.'))];
+    wall(h('div', { cls: 'door', role: 'timer' }, fan(), h('b', null, h('span', { id: 'count', 'data-over': String(over) }, over ? 'Now' : left(t)), h('small', null, !t.first ? 'since you were due' : over ? `alerting ${t.first}` : `until we alert ${t.first}`))), gap()),
+    h('div', { cls: 'answer' }, btn('I\'m OK, check in', checkIn, 'ok'), btn('Get help now', () => go('help'), 'help')),
+    h('div', { cls: 'wall after' }, !t.quick && t === d.main && btn('I need more time', () => go('more'), 'clear'), T('Due ', low(when(t.due)), '. This test can\'t sound an alarm on a locked iPhone.'))];
 }
 function alertScreen(t) {
   const danger = box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')), safe = btn('I\'m OK, check in', checkIn, t.sos ? '' : 'ok');
