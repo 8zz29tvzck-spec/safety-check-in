@@ -12,7 +12,7 @@ self.addEventListener('push', e => {
       body: m.body || 'Open the app to see your check-in.',
       tag: `m${m.id}`,
       data: { link: m.link || '/' },
-      icon: 'https://8zz29tvzck-spec.github.io/safety-check-in/icons/192.png'
+      icon: '/icons/192.png'
     })
   );
 });

@@ -1,11 +1,7 @@
 // Web push: encrypts a message for one phone (RFC 8291) and signs the request (RFC 8292).
+import { b64, unb64 } from './secrets.js';
+
 const enc = new TextEncoder();
-export const b64 = b =>
-  btoa(String.fromCharCode(...new Uint8Array(b)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-export const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const join = (...parts) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;

@@ -24,5 +24,6 @@ await build({
   target: 'es2022',
   minify: true,
   supported: plain,
+  loader: { '.png': 'binary', '.woff2': 'binary', '.txt': 'text' },
   plugins: [text]
 });
