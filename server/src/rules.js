@@ -18,6 +18,7 @@ export const WORDS = {
   handling: p => [`${p.who} is handling it`, `${p.who} is trying to reach ${p.name}.`],
   update: p => [`Any news about ${p.name}?`, 'Open to give an update, or we will alert the next contact.'],
   clear: p => ['All clear', `${p.name} has checked in and is safe.`],
+  testOver: p => ['The test is over', `${p.name} was trying out the app. Nothing was wrong.`],
   clearBy: p => ['All clear', `${p.who} has confirmed ${p.name} is safe.`],
   reopened: p => ['Alert active again', `The all clear for ${p.name} was a mistake. Open to respond.`],
   news: p => [`${p.who}: ${p.news}`, `An update about ${p.name}.`],
@@ -39,7 +40,8 @@ export const WORDS = {
     handling: p => [`${p.who} is handling it`, 'Check in with your PIN if you are OK.'],
     news: p => [`${p.who}: ${p.news}`, 'Check in with your PIN if you are OK.'],
     clearBy: p => [`${p.who} said you are safe`, 'The alert has ended.'],
-    reopened: p => ['Alert active again', `${p.who} took back the all clear.`]
+    reopened: p => ['Alert active again', `${p.who} took back the all clear.`],
+    testOver: () => ['Your quick test has ended', 'Your usual check-ins carry on as before.']
   }
 };
 export const UPDATES = ['On my way', "I'm there now", "Can't get in"];
@@ -82,7 +84,7 @@ export const clockText = (ms, tz) => new Intl.DateTimeFormat('en-AU', { timeZone
 
 export const isLive = s => s.phase === 'alert' || s.phase === 'handling';
 // The parts of the state that belong to one alert. Everything else is kept when an all clear is undone.
-const ALERT = ['phase', 'due', 'base', 'next', 'quick', 'sos', 'turn', 'told', 'opened', 'texts', 'cant', 'alertedAt', 'alertAt', 'handler', 'asked', 'run'];
+const ALERT = ['phase', 'due', 'base', 'next', 'quick', 'sos', 'turn', 'told', 'opened', 'texts', 'cant', 'alertedAt', 'alertAt', 'handler', 'asked', 'run', 'held', 'testEnds'];
 const timing = s => ({ ...TIMING[s.quick ? 'quick' : 'normal'], ...(s.quick ? {} : { grace: s.grace }) });
 
 function talk(s, kind, extra = {}) {
@@ -108,16 +110,30 @@ function ask(s, i, kind, now, out) {
   out.messages.push(toContact(s, i, kind, {}, by));
   return by;
 }
-export const nextAt = s => Math.min(s.next || Infinity, ...s.texts.map(t => t.at));
+export const nextAt = s => Math.min(s.next || Infinity, s.quick && s.testEnds || Infinity, ...s.texts.map(t => t.at));
 export function open(s, i) { s.texts = s.texts.filter(t => t.i !== i); if (!s.opened.includes(i)) s.opened.push(i); return { events: [`${s.contacts[i].name} opened the alert`] }; }
 export const unopened = (s, i) => !s.opened.includes(i) || s.texts.some(t => t.i === i);
 
 function schedule(s, after) {
   // A timer happens once. It has nothing to go back to.
   const due = s.timer ? s.due : nextDue(s.time, s.tz, after, s);
-  Object.assign(s, { phase: s.timer ? 'done' : 'wait', due, base: due, next: s.timer ? 0 : due - TIMING.normal.remindBefore * MIN, quick: false, sos: false, turn: -1, told: [], opened: [], texts: [], cant: [], alertedAt: 0, alertAt: 0, undo: null, handler: -1 });
+  Object.assign(s, { phase: s.timer ? 'done' : 'wait', due, base: due, next: s.timer ? 0 : due - TIMING.normal.remindBefore * MIN, quick: false, sos: false, turn: -1, told: [], opened: [], texts: [], cant: [], alertedAt: 0, alertAt: 0, undo: null, handler: -1, pausedUntil: 0, held: null, testEnds: 0 });
   if (!s.timer) s.run = s.runs = (s.runs || 0) + 1;
 }
+
+// A quick test sets the usual check-ins aside, and they come back exactly as they were, even if that time has now passed.
+export const TEST_MINUTES = 15;
+function endTest(s, now) {
+  const { held } = s;
+  schedule(s, now);
+  if (held) Object.assign(s, held);
+}
+const testOver = (s, now) => {
+  const out = { messages: [], events: ['Quick test ended by itself'], cancel: { run: s.run } };
+  resolve(s, now, 'testOver', '', out); out.messages.push(toUser(s, 'testOver'));
+  endTest(s, now);
+  return out;
+};
 
 function alertNext(s, now, out) {
   const t = timing(s), n = s.contacts.length;
@@ -135,7 +151,7 @@ function alertNext(s, now, out) {
 // Runs every step that is due. Late steps keep a warning gap, so a server delay never skips straight to alerting contacts.
 // busy: contacts are already dealing with another alert for this person, so a second one is not started.
 export function advance(state, now, busy = false) {
-  const s = structuredClone(state), out = { messages: [], events: [] };
+  const s = structuredClone(state), out = s.quick && now >= (s.testEnds || 0) ? testOver(s, now) : { messages: [], events: [] };
   for (const t of s.texts.filter(t => t.at <= now)) {
     out.messages.push(toContact(s, t.i, t.kind, {}, 'text'));
     out.events.push(`${s.contacts[t.i].name} sent ${s.contacts[t.i].user ? 'a second notification, because the first' : 'a text, because the notification'} was not opened`);
@@ -144,7 +160,7 @@ export function advance(state, now, busy = false) {
   for (let i = 0; i < 6 && s.next && s.next <= now; i++) {
     const t = timing(s), gap = planned => Math.max(planned, now + t.minimumWarning * MIN);
     const end = s.due + t.grace * MIN;
-    if (s.phase === 'paused') { schedule(s, now); s.pausedUntil = 0; out.events.push('Check-ins resumed'); }
+    if (s.phase === 'paused') { schedule(s, now); out.events.push('Check-ins resumed'); }
     else if (s.phase === 'wait') {
       if (now >= s.due) { s.phase = 'reminded'; s.next = s.due; continue; }
       s.phase = 'reminded'; s.next = s.due; out.messages.push(toUser(s, 'reminder')); out.events.push(s.timer ? 'Timer reminder sent' : 'Reminder sent');
@@ -176,30 +192,41 @@ function resolve(s, now, kind, who, out, skip = -1) {
   s.told.filter(i => i !== skip).forEach(i => out.messages.push(toContact(s, i, kind, { who }, reach(s, i))));
 }
 
+// Goes back to the usual check-ins once an alert, a missed check-in or a test is over.
+const settle = (s, now) => s.quick ? endTest(s, now) : schedule(s, s.sos ? now : Math.max(now, s.due));
+
 export const actions = {
   start(s, now) { schedule(s, now); return { events: ['Check-ins started'] }; },
   checkIn(s, now) {
     const out = { messages: [], events: [], cancel: { run: s.run } }, live = isLive(s), quick = s.quick;
     s.last = now;
     if (s.phase === 'wait' && !quick && !s.timer) return { events: ['Checked in early'] };
-    if (s.phase === 'paused') { s.pausedUntil = 0; schedule(s, now); return { ...out, events: ['Checked in and resumed'] }; }
+    if (s.phase === 'paused') { schedule(s, now); return { ...out, events: ['Checked in and resumed'] }; }
     if (live) resolve(s, now, 'clear', '', out);
     out.events.push(live ? 'Checked in late. Contacts told you are safe' : quick ? 'Checked in. Quick test ended' : s.timer ? 'Timer ended' : 'Checked in');
-    const after = quick || s.sos ? now : Math.max(now, s.due);
-    schedule(s, after);
+    settle(s, now);
     return out;
   },
   quickTest(s, now) {
     if (!['wait', 'paused'].includes(s.phase) || s.quick) return { error: 'Check in first, then start a quick test.' };
-    const t = TIMING.quick, cancel = { run: s.run };
+    if (s.next - now < TEST_MINUTES * MIN) return { error: 'Your next check-in is too close. Run the test after it.' };
+    const t = TIMING.quick, cancel = { run: s.run }, { phase, due, base, next, pausedUntil = 0 } = s;
     schedule(s, now);
-    Object.assign(s, { quick: true, due: now + 2 * MIN, next: now + (2 - t.remindBefore) * MIN });
+    Object.assign(s, { quick: true, held: { phase, due, base, next, pausedUntil }, testEnds: now + TEST_MINUTES * MIN, due: now + 2 * MIN, next: now + (2 - t.remindBefore) * MIN });
     return { events: ['Quick test started'], cancel };
   },
   sos(s, now) {
     if (!s.contacts.length) return { error: 'You have no contacts to alert. In danger, call 000.' };
-    if (isLive(s)) return { error: 'Your contacts have already been alerted.' };
     const out = { messages: [], events: ['You asked for help'], cancel: { run: s.run } };
+    if (isLive(s)) {
+      if (s.sos) return { error: 'Your contacts have already been told you need help.' };
+      // The alert that is already on becomes a call for help. A test stops being one.
+      const handled = s.phase === 'handling' && !s.quick;
+      Object.assign(s, { sos: true, due: now, alertedAt: now, quick: false, held: null, testEnds: 0, cant: [], asked: false, ...(handled ? {} : { phase: 'alert', handler: -1 }) });
+      s.next = now + (handled ? TIMING.normal.updateAfter : TIMING.normal.nextContactAfter) * MIN;
+      s.told.forEach(i => ask(s, i, 'sos', now, out));
+      return out;
+    }
     schedule(s, now); Object.assign(s, { sos: true, due: now });
     alertNext(s, now, out);
     return out;
@@ -211,7 +238,7 @@ export const actions = {
     schedule(s, now); Object.assign(s, { phase: 'paused', pausedUntil: until, next: until });
     return { messages: tell ? s.contacts.map((c, i) => toContact(s, i, 'paused', { untilText }, c.app ? 'app' : 'text')) : [], events: [`Paused for ${h} hours${tell ? '. Contacts told' : ''}`], cancel };
   },
-  resume(s, now) { if (s.phase !== 'paused') return { error: 'Check-ins are not paused.' }; s.pausedUntil = 0; schedule(s, now); return { events: ['Check-ins resumed'] }; },
+  resume(s, now) { if (s.phase !== 'paused') return { error: 'Check-ins are not paused.' }; schedule(s, now); return { events: ['Check-ins resumed'] }; },
   // Moves only this check-in. The ones after it stay the same.
   postpone(s, now, { minutes }) {
     const m = +minutes;
@@ -270,7 +297,7 @@ export const actions = {
     } else if (action === 'safe') {
       const keep = structuredClone(Object.fromEntries(ALERT.map(k => [k, s[k]]))); resolve(s, now, 'clearBy', who, out, i); out.messages.push(toUser(s, 'clearBy', { who })); out.cancel = { run: s.run };
       out.events.push(`${who} said you are safe`);
-      schedule(s, s.quick || s.sos ? now : Math.max(now, s.due));
+      settle(s, now);
       s.undo = { by: i, until: now + 30 * MIN, state: keep };
     } else return { error: 'Unknown action.' };
     return out;

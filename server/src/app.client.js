@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id), MIN = 60000;
 const DEMO = 'https://8zz29tvzck-spec.github.io/safety-check-in/';
 const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let unsure = false; // The last change may or may not have reached the server.
 let d = null, skew = 0, busy = false, form = {}, pushOn = null, urgent = '';
 // An invitation link opens /join#CODE. The code is kept for this tab only, then taken out of the address.
 if (location.pathname === '/join') { sessionStorage.join = location.hash.slice(1); history.replaceState(null, '', '/'); }
@@ -55,10 +56,27 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 const daysText = x => !x ? 'Every day' : x.join() === '1,2,3,4,5' ? 'Weekdays' : x.join() === '0,6' ? 'Weekends' : WEEK.filter(n => x.includes(n)).map(n => DAYS[n].slice(0, 3)).join(', ');
 const planText = p => p.every ? `Every ${p.every} hours, from ${clock(p.time)}${p.quiet ? `. Quiet ${clock(p.quiet[0])} to ${clock(p.quiet[1])}` : ''}` : `${daysText(p.days)} at ${clock(p.time)}`;
 
+// The change may have been saved even though no answer came back, so the app never says that nothing changed.
+const lost = () => Object.assign(new Error('No connection to the server. We can\'t tell if that went through. Check before you try again.'), { lost: true });
+// Asks up to three times. The key lets the server recognise a repeat, so nothing happens twice.
+async function actOnce(body) {
+  for (let i = 1; ; i++) try { return await api('act', body); } catch (e) {
+    if (!e.lost || i === 3) throw e;
+    $('said').textContent = 'No answer yet. Checking if that went through.';
+    await new Promise(r => setTimeout(r, i * 1000));
+  }
+}
+let unanswered = { what: '', key: '' };
+function keyFor(body) {
+  const what = JSON.stringify(body);
+  if (unanswered.what !== what) unanswered = { what, key: crypto.randomUUID() };
+  return unanswered.key;
+}
 async function api(name, body) {
   let res;
   try { res = await fetch(`/api/${name}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}); }
-  catch { throw new Error('No connection. The server did not get that, and nothing has changed. Try again.'); }
+  catch { throw lost(); }
+  if (res.status >= 500) throw lost();
   const out = await res.json().catch(() => ({ error: 'The server had a problem. Try again.' }));
   if (out.setup) { d = null; draw('setup'); throw new Error(''); }
   if (out.error) throw new Error(out.error);
@@ -75,11 +93,17 @@ async function send(name, body, said, to) {
   if (busy) return;
   busy = true; say(); document.body.classList.add('busy');
   try {
-    let out = await api(name, body);
-    if (out.needsPin) { const pin = await askPin(); if (!pin) return; out = await api(name, { ...body, pin }); }
+    const once = name === 'act', full = once ? { ...body, key: keyFor(body) } : body, call = b => once ? actOnce(b) : api(name, b);
+    let out = await call(full);
+    if (out.needsPin) { const pin = await askPin(); if (!pin) return; out = await call({ ...full, pin }); }
+    unanswered = { what: '', key: '' };
     take(out); if (to != null) go(to, true); else draw(); say(said); scrollTo(0, 0);
     return true;
-  } catch (e) { say('', e.message); $('problem').scrollIntoView({ block: 'center' }); } finally { busy = false; document.body.classList.remove('busy'); }
+  } catch (e) {
+    if (!e.lost) unanswered = { what: '', key: '' };
+    unsure = !!e.lost && name === 'act';
+    say('', body.action === 'sos' ? `${e.message}${e.lost ? ' If you need help, call someone now, or 000 in an emergency.' : ''}` : e.message); $('problem').scrollIntoView({ block: 'center' });
+  } finally { busy = false; document.body.classList.remove('busy'); }
 }
 const act = (action, extra, said, to = '') => send('act', { action, ...extra }, said, to);
 const urgentKey = x => [x.main, x.timer].map(t => t && (t.live || ['late', 'last'].includes(t.phase)) ? 1 : 0).join('');
@@ -161,7 +185,7 @@ const screens = {
     return [H('Need more time?'), P('Move this one check-in. The ones after it stay the same.'), pick(choices.map(([m, t]) => [m, t, when(base + m * MIN)]), form.minutes, v => { form.minutes = v; }), T('If you miss the new time, your contacts are alerted as usual.'), btn('Save the new time', () => act('postpone', { minutes: form.minutes }, 'Check-in moved.'), 'main'), btn('Cancel', () => go(''))];
   },
   pause: () => { form.hours ??= 24; return [H('Pause check-ins?'), T('Nobody will be alerted if something happens while you are paused.', d.timer ? ' Your timer keeps running.' : ''), pick([[4, '4 hours'], [24, '24 hours'], [72, '3 days']].map(([v, t]) => [v, t, `Until ${low(when(now() + v * 60 * MIN))}`]), form.hours, v => { form.hours = v; }), toggle('Tell my contacts', '', form.tell, v => { form.tell = v; }), btn('Pause check-ins', () => act('pause', { hours: form.hours, tell: !!form.tell }, 'Check-ins are paused.'), 'main'), btn('Keep checking in', () => go(''))]; },
-  help: () => [H('Alert your contacts now?'), !d.contacts[0] ? T('You have no contacts for us to alert. You can still text someone from your own phone.') : T(`We will ${firstHow(d.contacts[0])}.`, d.contacts[1] ? ` If there is no answer, we try ${and(d.contacts.slice(1).map(c => c.name))}.` : ''), d.contacts.length > 0 && whoIsReal(), box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')), d.contacts.length > 0 && btn('Yes, alert them now', () => act('sos', {}, 'Your contacts are being alerted.'), 'main orange tall'), btn('Text from my own phone', ownText), P('This opens Messages. Nothing goes until you choose who and tap Send.'), btn('Cancel', () => go(''))],
+  help: () => [H([d.main, d.timer].some(t => t?.live) ? 'Tell them you need help?' : 'Alert your contacts now?'), [d.main, d.timer].some(t => t?.live) ? T('Everyone already alerted will be told that you are asking for help. If there is no answer, we keep trying.') : !d.contacts[0] ? T('You have no contacts for us to alert. You can still text someone from your own phone.') : T(`We will ${firstHow(d.contacts[0])}.`, d.contacts[1] ? ` If there is no answer, we try ${and(d.contacts.slice(1).map(c => c.name))}.` : ''), d.contacts.length > 0 && whoIsReal(), box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')), d.contacts.length > 0 && btn('Yes, alert them now', () => act('sos', {}, 'Your contacts are being alerted.'), 'main orange tall'), btn('Text from my own phone', ownText), P('This opens Messages. Nothing goes until you choose who and tap Send.'), btn('Cancel', () => go(''))],
   steps: () => {
     const t = d.main, g = d.plan.grace, a = d.timing, at = m => time(t.due + m * MIN);
     if (t.quick) return [H('The quick test'), P('It runs every step in about seven minutes, using shorter gaps.'), 0];
@@ -213,12 +237,14 @@ const screens = {
   account: () => {
     if (form.erase) return [H('Delete your account?'), T('This deletes your check-ins, details, messages and history from the server. It can\'t be undone.'), real().length > 0 && T(`${and(real().map(c => c.name))} will be told they are no longer your contact.`), d.watching.length > 0 && T(`${and(d.watching.map(w => w.name))} will be told you are no longer their contact.`), btn('Delete everything', () => send('erase', {}).then(() => { if (!d) say('Your account has been deleted.'); }), 'main orange'), btn('Keep my account', () => { form.erase = false; draw(); focusTop(); })];
     const off = d.main.phase === 'off';
-    return [H('Your account'), P(`Signed in as ${d.name}.`), lab('Sign-in code'), P('You need your code and PIN if you change phones or reinstall the app. A new code replaces the old one.'), btn('Make a new code', () => send('newCode', {}, '', 'code')),
+    return [H('Your account'), P(`Signed in as ${d.name}.`), lab('Sign-in code'), P('You need your code and PIN if you change phones or reinstall the app. A new code replaces the old one and signs out your other phones.'), btn('Make a new code', () => send('newCode', {}, '', 'code')),
+      lab('Phones signed in'), rows(d.devices.map(x => [x.here ? `${x.label}, this one` : x.label, x.here ? 'In use now' : x.seen ? `Used ${low(day(x.seen))}` : 'Not used lately'])),
+      d.devices.filter(x => !x.here).map((x, i, l) => btn(l.length > 1 ? `Sign out ${x.label}, ${x.seen ? low(day(x.seen)) : 'not used lately'}` : 'Sign out the other phone', () => send('signOut', { device: x.id }, 'Signed out.', 'account'))), d.devices.length > 1 && P('A phone you sign out needs your code and PIN to get back in, and gets no more notifications.'),
       !off && [lab('Turn off check-ins'), P('Nobody will be alerted for you until you turn them on again. You stay a contact for others.'), btn('Turn off check-ins', () => act('stop', {}, 'Check-ins are off.'))], lab('Delete your account'), btn('Delete my account', () => { form.erase = true; draw(); focusTop(); }, 'help')];
   },
   details: () => { for (const k of ['phone', 'addr', 'med', 'access', 'care']) form[k] ??= d.details[k] || ''; return [H('Emergency details'), P('Contacts see these only during an alert. You can leave any of them blank. They are encrypted before they are saved.'), field('Your mobile number', 'phone', { type: 'tel', maxlength: 20 }, 'So a contact can call you from the alert'), field('Home address', 'addr', { maxlength: 160 }), field('Medical notes', 'med', { rows: 3, maxlength: 300 }), field('Getting in', 'access', { maxlength: 200 }, 'Such as where a spare key is, or who can let someone in'), field('People or pets who need care', 'care', { rows: 3, maxlength: 300 }), P('For this test, made-up details are fine. Leave the number blank unless it is yours.'), btn('Save', () => send('details', { phone: form.phone, addr: form.addr, med: form.med, access: form.access, care: form.care }, 'Details saved.', 'settings'), 'main'), btn('Cancel', () => go('settings'))]; },
   notifications: () => [H('Notifications'), pushOn ? [T('Notifications are on for this phone.'), P('A missed check-in shows as a normal notification. A Home Screen app can\'t ring when your iPhone is on silent, and Focus can hide it. The App Store version can use a real alarm.')] : pushBox()],
-  quick: () => [H('Run a quick test'), P('This runs a missed check-in with short gaps. Leave the messages unopened and lock your phone to see every step. You can stop it at any time by checking in.'), whoIsReal(true), P('Your usual schedule starts again afterwards.'), btn('Start the quick test', () => act('quickTest', {}, 'Quick test started. The first message comes in about a minute.'), 'main'), btn('Cancel', () => go('settings'))],
+  quick: () => [H('Run a quick test'), P('This runs a missed check-in with short gaps. Leave the messages unopened and lock your phone to see every step. You can stop it at any time by checking in, and it ends by itself after 15 minutes.'), whoIsReal(true), P('Your usual schedule starts again afterwards.'), btn('Start the quick test', () => act('quickTest', {}, 'Quick test started. The first message comes in about a minute.'), 'main'), btn('Cancel', () => go('settings'))],
   real: () => [H('What isn\'t connected yet'), P('Check-ins, timers, warnings and the alert steps are real, and run on a server even when your phone is off.'), rows([
     ['Texts and calls', 'Nobody is texted or called yet. A pretend contact\'s text arrives here, marked TEST.'], ['Contacts without the app', 'Real contacts need this app to get an alert, because texts aren\'t connected.'], ['Loud alarm', 'Needs the App Store version. For now you get a normal notification.'], ['Files, messages and email', 'Real storage waits until after the trial and a security test.'], ['Check in by text', 'Needs the text provider. This app needs internet to check in.'], ['Face ID, location and battery', 'Not built yet.'], ['Voice notes, and parent and child', 'Planned for a later release.']], 'stack'),
     T('You can try these with made-up people in the ', h('a', { href: DEMO, target: '_blank', rel: 'noopener' }, 'demonstration'), '. Nothing there is sent or connected to this app.')]
@@ -267,7 +293,7 @@ function alarmScreen(t) {
 function alertScreen(t) {
   const danger = box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')), safe = btn('I\'m OK, check in', checkIn, t.sos ? '' : 'ok');
   return [sky(H(t.handler ? `${t.handler} is handling it` : `${and(t.told.map(x => x.name))} ${t.told.length > 1 ? 'have' : 'has'} been alerted`), T(t.sos ? 'You asked for help. This screen updates when they respond.' : 'If you are OK, check in with your PIN and we will tell everyone you are safe.')), porch(false),
-    body(!t.sos && safe, t.sos && danger, rows(t.told.map(x => [x.name, names[x.state]])),
+    body(!t.sos && safe, !t.sos && btn('Get help now', () => go('help'), 'help'), t.sos && danger, rows(t.told.map(x => [x.name, names[x.state]])),
       ...[unready().filter(c => t.told.some(x => x.name === c.name))].map(l => l.length > 0 && box('peach', lab(`${and(l.map(c => c.name))} may not have seen this`), T('Their notifications are off. Call them yourself if you can.'))),
       t.told.some(x => pretend().some(c => c.name === x.name)) && box('blue', T('Pretend contacts\' messages came to this phone.'), link('See their messages', 'messages')), t.quick && real().length > 0 && T('This is a quick test, so real contacts\' messages are marked TEST.'),
       t.sos ? [btn('Text from my own phone', ownText, 'main'), P('Safe now? Check in with your PIN and we will tell everyone.'), safe] : danger)];
@@ -297,7 +323,7 @@ function draw(forced) {
   if (at && at !== 'screen') $(at)?.focus(); scrollTo(0, y);
 }
 async function readPush() {
-  const sub = pushCan() && Notification.permission === 'granted' ? await (await navigator.serviceWorker.ready).pushManager.getSubscription() : null, on = !!sub && d.phones > 0;
+  const sub = pushCan() && Notification.permission === 'granted' ? await (await navigator.serviceWorker.ready).pushManager.getSubscription() : null, linked = sub && !d.linked ? await api('subscribe', sub.toJSON()).then(out => { take(out); return true; }, () => false) : d.linked, on = !!sub && linked;
   if (on !== pushOn) { pushOn = on; if (['', 'settings', 'notifications'].includes(here())) draw(); }
 }
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -319,10 +345,11 @@ async function refresh() {
     const first = !d, changed = first || shape(out) !== shape(d), alarmed = (first || urgentKey(out) !== urgent) && urgentKey(out).includes('1');
     take(out);
     if ($('problem').dataset.offline) say();
+    if (unsure) { unsure = false; unanswered = { what: '', key: '' }; go('', true); draw(); focusTop(); say('You are connected again. This is what the server has now.'); readPush(); return; }
     if (joinCode && !alarmed) { go('join', true); draw(); return; }
     if (alarmed && here() !== 'help') { go('', true); draw(); focusTop(); } else if (first || (changed && (LIVE.includes(here()) || here().startsWith('watch-')))) draw();
     readPush();
-  } catch (e) { if (e.message) { if (!d) $('screen').replaceChildren(T(e.message), btn('Try again', refresh, 'main')); else { say('', 'No connection. What you see may be out of date.'); $('problem').dataset.offline = '1'; } } }
+  } catch (e) { if (e.message) { if (!d) $('screen').replaceChildren(T(e.message), btn('Try again', refresh, 'main')); else if (!$('problem').textContent) { say('', 'No connection. What you see may be out of date.'); $('problem').dataset.offline = '1'; } } }
 }
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js');

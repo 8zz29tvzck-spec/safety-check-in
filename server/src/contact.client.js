@@ -1,22 +1,27 @@
 const $ = id => document.getElementById(id), show = (el, yes) => { el.hidden = !yes; };
-let busy = false, last = '';
+let busy = false, last = '', updated = '', unanswered = { what: '', key: '' };
 // Text follows the phone's own size, and "Larger text" if it is on in the app.
 {
   const el = document.documentElement, n = Math.min(28, parseFloat(getComputedStyle(el).fontSize) * (localStorage.large === '1' ? 1.25 : 1));
   el.style.fontSize = `${n}px`; el.classList.toggle('big', n > 20.5);
 }
+const lost = () => Object.assign(new Error('No connection to the server. We can\'t tell if that went through. Check before you try again.'), { lost: true });
 async function api(body) {
   let res;
   const headers = { 'x-link': location.hash.slice(1) };
   try { res = await fetch('/api/contact', body ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers }); }
-  catch { throw new Error('No connection. Nothing was changed. Try again.'); }
+  catch { throw lost(); }
+  if (res.status >= 500) throw lost();
   const out = await res.json().catch(() => ({ error: 'The server had a problem. Try again.' }));
   if (out.error) throw new Error(out.error);
   return out;
 }
 const ago = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 2 ? 'just now' : m < 90 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`; };
 function row(name, value) { const div = document.createElement('div'), a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = name; b.textContent = value; div.append(a, b); return div; }
+const clearProblem = () => { $('problem').textContent = ''; delete $('problem').dataset.stale; };
 function draw(d) {
+  updated = new Intl.DateTimeFormat('en-AU', { timeZone: d.zone, weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(d.now);
+  if ($('problem').dataset.stale) clearProblem();
   const { now, ...rest } = d, key = JSON.stringify(rest) + Math.floor(now / 60000);
   if (key === last) return;
   last = key;
@@ -45,17 +50,30 @@ function draw(d) {
   $('updates').replaceChildren(...d.updates.map(t => { const b = document.createElement('button'); b.type = 'button'; b.className = 'card'; b.textContent = t; b.onclick = () => act({ action: 'news', news: t }, `Sent: ${t}.`); return b; }));
   const n = d.name; $('script').textContent = `I'm worried about ${n}. ${d.sos ? `${n} used a safety app to ask for help ${ago(now - d.dueAt)}.` : `${n} ${d.timer ? 'did not end a safety timer' : 'missed a safety check-in'} due ${ago(now - d.dueAt)} and isn't answering.`}${d.last ? ` The last check-in was ${when(d.last)}.` : ''}${d.addr ? ` The address is ${d.addr}.` : ''}${d.med ? ` Medical notes: ${d.med}.` : ''}${d.plan ? ` The plan was: ${d.plan}.` : ''}`;
 }
+// Asks up to three times. The key lets the server recognise a repeat, so nothing happens twice.
+async function actOnce(body) {
+  const what = JSON.stringify(body); if (unanswered.what !== what) unanswered = { what, key: crypto.randomUUID() };
+  for (let i = 1; ; i++) try { const out = await api({ ...body, key: unanswered.key }); unanswered.what = ''; return out; } catch (e) {
+    if (!e.lost) unanswered.what = '';
+    if (!e.lost || i === 3) throw e;
+    $('said').textContent = 'No answer yet. Checking if that went through.';
+    await new Promise(r => setTimeout(r, i * 1000));
+  }
+}
 async function act(body, said = '') {
   if (busy) return;
-  busy = true; $('problem').textContent = ''; $('said').textContent = '';
-  try { draw(await api(body)); $('said').textContent = said; $('title').focus({ preventScroll: true }); scrollTo(0, 0); }
-  catch (e) { $('problem').textContent = e.message; scrollTo(0, 0); } finally { busy = false; }
+  busy = true; clearProblem(); $('said').textContent = '';
+  try { draw(await actOnce(body)); $('said').textContent = said; $('title').focus({ preventScroll: true }); scrollTo(0, 0); }
+  catch (e) { $('said').textContent = ''; $('problem').textContent = e.message; if (e.lost) $('problem').dataset.stale = '1'; scrollTo(0, 0); } finally { busy = false; }
 }
 for (const id of ['handle', 'cant', 'undo']) $(id).onclick = () => act({ action: id });
 $('safe').onclick = () => $('safeBox').showModal();
 $('safeNo').onclick = () => $('safeBox').close();
 $('safeYes').onclick = () => { $('safeBox').close(); act({ action: 'safe' }); };
-const refresh = () => { if (!busy && !document.hidden) api().then(d => { if (!busy) draw(d); }, e => { if ($('page').hidden) $('loading').textContent = e.message; }); };
+const refresh = () => { if (!busy && !document.hidden) api().then(d => { if (!busy) { unanswered.what = ''; draw(d); } }, e => {
+  if ($('page').hidden) $('loading').textContent = e.message;
+  else if (!busy && !$('problem').textContent) { $('said').textContent = ''; $('problem').textContent = `No connection. This page may be out of date. Last updated ${updated}.`; $('problem').dataset.stale = '1'; }
+}); };
 document.addEventListener('visibilitychange', refresh);
 addEventListener('hashchange', () => { last = ''; refresh(); });
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.open) location.href = e.data.open; });

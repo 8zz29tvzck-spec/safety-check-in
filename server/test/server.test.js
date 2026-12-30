@@ -116,6 +116,7 @@ test('the same code and PIN sign a reinstalled app back in', async () => {
   const old = cookie; cookie = ''; const base = { code: CODE, name: 'x', time: '10:00', grace: '15', tz: 'UTC' };
   assert.equal((await call('/api/setup', { ...base, pin: '9999' })).status, 403);
   const r = await call('/api/setup', { ...base, pin: PIN }); assert.equal(r.status, 200); cookie = r.h.get('set-cookie').split(';')[0]; assert.equal((await call('/api/status')).d.plan.time, '09:00'); assert.notEqual(old, cookie);
+  assert.equal((await status()).linked, false); assert.equal((await subscribe()).d.linked, true); // the app does this by itself
 });
 
 const status = async () => (await call('/api/status')).d;
