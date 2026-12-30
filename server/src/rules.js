@@ -82,6 +82,9 @@ export function nextDue(time, tz, after, plan = {}) {
 }
 export const clockText = (ms, tz) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(ms).replace(/\u202f/g, ' ');
 
+export function goodZone(tz) { try { return typeof tz === 'string' && !!tz && !!new Intl.DateTimeFormat('en-AU', { timeZone: tz }); } catch { return false; } }
+const zoneName = tz => tz.split('/').at(-1).replace(/_/g, ' ');
+
 export const isLive = s => s.phase === 'alert' || s.phase === 'handling';
 // The parts of the state that belong to one alert. Everything else is kept when an all clear is undone.
 const ALERT = ['phase', 'due', 'base', 'next', 'quick', 'sos', 'turn', 'told', 'opened', 'texts', 'cant', 'alertedAt', 'alertAt', 'handler', 'asked', 'run', 'held', 'testEnds'];
@@ -199,7 +202,7 @@ export const actions = {
   start(s, now) { schedule(s, now); return { events: ['Check-ins started'] }; },
   checkIn(s, now) {
     const out = { messages: [], events: [], cancel: { run: s.run } }, live = isLive(s), quick = s.quick;
-    s.last = now;
+    s.last = now; s.undo = null; // The person has answered, so an earlier all clear stands.
     if (s.phase === 'wait' && !quick && !s.timer) return { events: ['Checked in early'] };
     if (s.phase === 'paused') { schedule(s, now); return { ...out, events: ['Checked in and resumed'] }; }
     if (live) resolve(s, now, 'clear', '', out);
@@ -253,18 +256,21 @@ export const actions = {
     return { events: [s.timer ? `Timer extended to ${clockText(due, s.tz)}` : `Check-in moved to ${clockText(due, s.tz)}`], cancel };
   },
   settings(s, now, b) {
-    const clock = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t), { time, grace } = b, cancel = { run: s.run };
+    const clock = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t), { time, grace, tz = s.tz } = b, moved = tz !== s.tz;
     const every = b.every ? +b.every : 0, days = Array.isArray(b.days) ? [...new Set(b.days.map(Number))].sort() : null, quiet = Array.isArray(b.quiet) ? b.quiet : null;
     if (!clock(time) || ![15, 30, 60].includes(+grace)) return { error: 'Choose a time and a response time.' };
     if (![0, 4, 6, 8, 12].includes(every)) return { error: 'Choose how often to check in.' };
     if (days && (!days.length || days.some(d => !(d >= 0 && d <= 6 && d % 1 === 0)))) return { error: 'Choose at least one day.' };
     if (quiet && (quiet.length !== 2 || !quiet.every(clock))) return { error: 'Choose when quiet hours start and end.' };
     if (!['wait', 'paused'].includes(s.phase) || s.quick) return { error: 'Check in first, then change your settings.' };
+    if (moved && !goodZone(tz)) return { error: 'That time zone was not recognised.' };
     const plan = { every, days: every || !days || days.length === 7 ? null : days, quiet: every ? quiet : null };
-    try { nextDue(time, s.tz, now, plan); } catch { return { error: 'Quiet hours cover every check-in. Make them shorter.' }; }
-    Object.assign(s, { time, grace: +grace, ...plan });
-    if (s.phase === 'wait') schedule(s, now);
-    return { events: ['Schedule changed'], cancel };
+    try { nextDue(time, tz, now, plan); } catch { return { error: 'Quiet hours cover every check-in. Make them shorter.' }; }
+    Object.assign(s, { time, grace: +grace, tz, ...plan });
+    const out = { events: [moved ? `Schedule changed. Your time zone is now ${zoneName(tz)}` : 'Schedule changed'] };
+    // A pause carries on, so what contacts were told about it still goes out.
+    if (s.phase === 'wait') { out.cancel = { run: s.run }; schedule(s, now); }
+    return out;
   },
   contact(s, now, { i, action, news }) {
     const out = { messages: [], events: [] }, who = s.contacts[i].name, t = timing(s);

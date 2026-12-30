@@ -3,11 +3,12 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Miniflare } from 'miniflare';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import * as ece from 'http_ece';
+import { migrate } from './helpers/rig.js';
 
 const MIN = 60000, CODE = 'TESTCODE23', PIN = '4821', SECRET = 'local-test-secret', O = 'https://test.local';
 const hmac = t => crypto.createHmac('sha256', SECRET).update(t).digest('base64url');
@@ -15,8 +16,10 @@ const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
 let mf, db, push, origin, cookie, dir, mode = 201, got = [], now = Date.parse('2026-12-27T10:00:00Z');
 const phone = crypto.createECDH('prime256v1'); phone.generateKeys(); const auth = crypto.randomBytes(16);
 
-const boot = () => { mf = new Miniflare({ modules: true, scriptPath: 'dist/worker.js', compatibilityDate: '2026-07-01', d1Databases: ['DB'], d1Persist: dir, bindings: { APP_SECRET: SECRET, VAPID_KEY: JSON.stringify(jwk), TEST_CLOCK: '1', TEST_PUSH_ORIGIN: origin } }); };
-const call = async (path, body, h = {}) => { const r = await mf.dispatchFetch(O + path, { method: body ? 'POST' : 'GET', headers: { ...(cookie ? { cookie } : {}), ...(body ? { origin: O } : {}), ...h }, body: body && JSON.stringify(body) }); return { status: r.status, h: r.headers, d: await r.json() }; };
+const boot = () => { mf = new Miniflare({ ...convertV4MiniflareOptions({ modules: true, scriptPath: 'dist/worker.js', compatibilityDate: '2026-07-01', d1Databases: ['DB'], bindings: { APP_SECRET: SECRET, VAPID_KEY: JSON.stringify(jwk), TEST_CLOCK: '1', TEST_PUSH_ORIGIN: origin } }), resourcePersistencePath: dir }); };
+const call = async (path, body, h = {}) => { const r = await mf.dispatchFetch(O + path, { method: body ? 'POST' : 'GET', headers: { ...(cookie ? { cookie } : {}), ...(body ? { origin: O } : {}), ...h }, body: body && JSON.stringify(body) }); const d = await r.json(); if (body) await sent(); return { status: r.status, h: r.headers, d }; };
+// Messages go out after the reply. This waits until none are due or on their way.
+const sent = async () => { for (let i = 0; i < 200 && await db.prepare("SELECT 1 AS yes FROM outbox WHERE status = 'pending' AND (next_try <= ? OR (tries > 0 AND error IS NULL))").bind(now).first(); i++) await new Promise(r => setTimeout(r, 10)); };
 const setNow = async t => { now = t; await db.prepare("INSERT INTO meta VALUES ('test_now', ?1) ON CONFLICT (k) DO UPDATE SET v = ?1").bind(String(t)).run(); };
 const cron = async (n = 1) => { const w = await mf.getWorker(); await Promise.all(Array.from({ length: n }, () => w.scheduled({ cron: '* * * * *' }))); };
 const minutes = async (n, copies = 1) => { for (let i = 0; i < n; i++) { await setNow(now + MIN); await cron(copies); } };
@@ -37,7 +40,7 @@ before(async () => {
   }); });
   await new Promise(r => push.listen(0, '127.0.0.1', r)); origin = `http://127.0.0.1:${push.address().port}`;
   boot(); db = await mf.getD1Database('DB');
-  for (const q of (await readFile('schema.sql', 'utf8')).split(';').map(x => x.trim()).filter(Boolean)) await db.prepare(q).run();
+  await migrate(db);
   await db.prepare("INSERT INTO meta VALUES ('code', ?)").bind(hmac(`code:${CODE}`)).run(); await setNow(now);
 });
 after(async () => { await mf.dispose(); push.close(); miaServer?.closeAllConnections(); miaServer?.close(); });

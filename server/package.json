@@ -5,12 +5,15 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node build.mjs && node --test test/*.test.js",
-    "e2e": "node build.mjs && node --test test/e2e/*.test.js"
+    "e2e": "node build.mjs && node --test test/e2e/*.test.js",
+    "check": "wrangler deploy --dry-run",
+    "deploy": "npm test && wrangler deploy"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
     "http_ece": "^1.2.3",
-    "miniflare": "^4.20260730.0",
-    "playwright": "^1.63.0"
+    "miniflare": "^5.20261217.1",
+    "playwright": "^1.63.0",
+    "wrangler": "^4.177.0"
   }
 }

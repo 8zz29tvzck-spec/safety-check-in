@@ -27,8 +27,11 @@ function onSide(s, step) {
 export function advanceAll(state, now) {
   const first = advance(state, now, !!state.side && isLive(state.side)), s = first.state;
   if (!s.side) return { state: s, ...join(first) };
-  const second = advance(sideOf(s), now, isLive(s));
-  keepSide(s, second.state); tidy(s, now);
+  const ran = running(s), second = advance(sideOf(s), now, isLive(s));
+  keepSide(s, second.state);
+  // The timer ran out while contacts were already busy. They still need to know about the trip.
+  if (ran && !running(s) && isLive(s)) s.lateTimer = { run: s.run, ends: s.side.due };
+  tidy(s, now);
   return { state: s, ...join(first, second) };
 }
 
@@ -93,8 +96,8 @@ export const actions = {
   asks(s, now, { on }) { s.noAsks = !on; return { events: [on ? 'Contacts can ask if you are OK' : 'Contacts can no longer ask if you are OK'] }; },
   // One tap answers everything that is waiting for an answer. A timer that is still running carries on.
   checkIn(s, now) {
-    const answer = running(s) && !['wait', 'reminded'].includes(s.side.phase), waiting = s.phase === 'wait' && !s.quick;
-    const outs = [];
+    const answer = running(s) && !['wait', 'reminded'].includes(s.side.phase), waiting = ['wait', 'paused'].includes(s.phase) && !s.quick;
+    const outs = []; s.undo = null; if (s.side) s.side.undo = null;
     if (answer) outs.push(onSide(s, t => one.checkIn(t, now)));
     if (!answer || !waiting) outs.push(one.checkIn(s, now));
     s.last = now; tidy(s, now); outs.push(answerAsk(s, now));
@@ -149,3 +152,9 @@ export function onRun(s, run, step) {
   return onSide(s, step);
 }
 export const trackOf = (s, run) => owns(s, run) ? s : owns(s.side, run) ? sideOf(s) : null;
+// The trip plan goes with an alert while its timer runs, or if the timer ran out during that alert.
+export function planFor(s, run) {
+  if (running(s) || s.side?.run === run || s.side?.undo?.state.run === run) return { ends: s.side.due };
+  return s.lateTimer?.run === run ? { ends: s.lateTimer.ends } : null;
+}
+export const planNeeded = s => !!s.side || (!!s.lateTimer && owns(s, s.lateTimer.run));
