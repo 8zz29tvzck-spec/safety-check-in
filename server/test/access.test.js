@@ -1,19 +1,44 @@
 // Who can get in, what a repeat does, and which phones stay signed in. Each test has its own database.
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CODE, MIN, PIN, start } from './helpers/rig.js';
-const DAY = 1440 * MIN;
-const using = (name, f) =>
-  test(name, async () => {
-    const r = await start();
-    try {
-      await f(r);
-    } finally {
-      await r.end();
-    }
-  });
+import { CODE, DAY, MIN, PIN, using } from './helpers/rig.js';
 const count = (list, status) => list.filter(x => x.status === status).length;
 
+using('setting up needs the right code, and gives the phone a secret of its own', async r => {
+  const a = r.phone();
+  assert.equal((await a.call('status')).status, 401);
+  assert.equal((await a.signIn('NOTTHECODE')).status, 403);
+  assert.equal((await a.signIn('test-code23')).d.ok, true);
+  assert.match(a.set, /^__Host-d=[\w-]{43}; Path=\/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict$/);
+  assert.equal((await a.status()).main.phase, 'wait');
+});
+using('the same code and PIN sign a reinstalled app back in, with everything as it was', async r => {
+  await r.phone().signIn();
+  const again = r.phone(),
+    other = { name: 'x', time: '10:00', grace: '15', tz: 'UTC' };
+  assert.equal((await again.signIn(CODE, '9999', other)).status, 403);
+  assert.equal((await again.signIn(CODE, PIN, other)).status, 200);
+  const d = await again.status();
+  assert.deepEqual([d.name, d.plan.time, d.tz, d.linked], ['Alex', '09:00', 'Australia/Sydney', false]);
+  assert.equal((await again.subscribe('again')).d.linked, true);
+});
+using('other sites, other push hosts and other pages are refused', async r => {
+  const a = await r.alex();
+  assert.equal((await a.call('act', { action: 'checkIn' }, { origin: 'https://evil.example' })).status, 403);
+  const keys = { p256dh: 'A'.repeat(87), auth: 'A'.repeat(22) };
+  for (const endpoint of [
+    'https://evil.example/x',
+    'https://push.apple.com.evil.example/x',
+    'http://web.push.apple.com/x',
+    'https://a@web.push.apple.com/x',
+    'https://web.push.apple.com:8443/x'
+  ])
+    assert.equal((await a.call('subscribe', { endpoint, keys })).status, 400, endpoint);
+  assert.equal((await a.call('subscribe', { endpoint: 'https://web.push.apple.com/x', keys })).status, 200);
+  assert.equal((await a.call('constructor', {})).status, 404);
+  assert.equal((await r.get('/nowhere')).status, 404);
+  for (const action of ['contact', 'start', 'constructor', undefined])
+    assert.equal((await a.act(action, { i: 0 })).status, 400, action);
+});
 using('the PIN limit holds however the tries arrive', async r => {
   const a = r.phone();
   await a.signIn();
@@ -88,6 +113,7 @@ using('a new sign-in code signs out every other phone and stops its notification
   await a.subscribe('mine');
   await lost.subscribe('lost');
   assert.equal((await a.call('newCode', { pin: PIN })).status, 200);
+  assert.equal((await r.phone().signIn()).status, 403); // the old code
   assert.equal((await lost.call('status')).status, 401);
   assert.equal((await lost.act('checkIn')).status, 401);
   assert.equal((await a.call('status')).status, 200);

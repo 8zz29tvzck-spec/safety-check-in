@@ -1,24 +1,7 @@
 // What is kept, what is deleted, and what happens when one person's record or phone has a fault. Each test has its own database.
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MIN, PIN, start } from './helpers/rig.js';
-const DAY = 1440 * MIN;
-const using = (name, f) =>
-  test(name, async () => {
-    const r = await start();
-    try {
-      await f(r);
-    } finally {
-      await r.end();
-    }
-  });
-const alex = async r => {
-  const a = r.phone();
-  await a.signIn();
-  a.id = 1;
-  await a.subscribe('alex');
-  return a;
-};
+import { DAY, MIN, PIN, SECRET, using } from './helpers/rig.js';
+const alex = r => r.alex();
 const state = async (r, id) =>
   JSON.parse(await r.db.prepare('SELECT state FROM people WHERE id = ?').bind(id).first('state'));
 const linkOf = m => ({ 'x-link': m.link.split('#')[1] });
@@ -171,7 +154,7 @@ using('opening the app reads about as many rows after years of history as it doe
     }
   });
   const env = {
-    APP_SECRET: 'local-test-secret',
+    APP_SECRET: SECRET,
     VAPID_KEY: r.vapid,
     TEST_CLOCK: '1',
     DB: { prepare: t => wrap(r.db.prepare(t)), batch: async l => count(await r.db.batch(l.map(x => x.q))) }
