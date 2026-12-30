@@ -39,6 +39,31 @@ using('other sites, other push hosts and other pages are refused', async r => {
   for (const action of ['contact', 'start', 'constructor', undefined])
     assert.equal((await a.act(action, { i: 0 })).status, 400, action);
 });
+using('the pages, icons and font all come from the server itself', async r => {
+  for (const page of ['/', '/join', '/c']) {
+    const res = await r.get(page),
+      html = await res.text();
+    assert.match(res.headers.get('content-security-policy'), /^default-src 'none'; script-src 'self'/);
+    assert.doesNotMatch(html + res.headers.get('content-security-policy'), /https?:/);
+    for (const [, path] of html.matchAll(/(?:src|href)="(\/[^"]+)"/g))
+      assert.equal((await r.get(path)).status, 200, path);
+  }
+  const { icons } = await (await r.get('/manifest.webmanifest')).json();
+  for (const { src, type, sizes } of icons) {
+    const res = await r.get(src),
+      image = Buffer.from(await res.arrayBuffer());
+    assert.equal(res.headers.get('content-type'), type);
+    assert.equal(`${image.readUInt32BE(16)}x${image.readUInt32BE(20)}`, sizes);
+  }
+  const font = await r.get('/fonts/figtree.woff2');
+  assert.equal(
+    Buffer.from(await font.arrayBuffer())
+      .subarray(0, 4)
+      .toString(),
+    'wOF2'
+  );
+  assert.match(font.headers.get('cache-control'), /max-age/);
+});
 using('the PIN limit holds however the tries arrive', async r => {
   const a = r.phone();
   await a.signIn();

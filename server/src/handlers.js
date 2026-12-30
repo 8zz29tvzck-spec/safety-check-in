@@ -1,7 +1,7 @@
 // What the app can ask for. Each entry is one address under /api/.
 import { act, isAction, needsPin, refusal } from './allowed.js';
 import { changePin, checkPin, codeSeal, goodPin, newCode, placeOf, savePin, showCode } from './auth.js';
-import { Problem, json, words } from './http.js';
+import { Problem, json } from './http.js';
 import { addInvite, answerInvite, dropInvite, findCode, forgetInvites, invitesOf, useInvite } from './invites.js';
 import { forgetMessages } from './outbox.js';
 import {
@@ -20,11 +20,12 @@ import {
 } from './people.js';
 import { forgetPhones, setCookie, signIn, signOutOne, signOutOthers, subscribe } from './phones.js';
 import { goodZone } from './rules.js';
+import { oneLine, words } from './text.js';
 import { MOST_CONTACTS, addContact, anyLive, between, planNeeded } from './tracks.js';
 import { LIMITS } from './vault.js';
 import { homeView } from './views.js';
 
-const nameOr = (v, fallback) => words(v, 30) || fallback;
+const nameOr = (v, fallback) => oneLine(v, 30) || fallback;
 async function newAccount(env, now, { name, tz, hash, pin }) {
   if (!goodZone(tz)) throw new Problem('Your time zone was not recognised.');
   const id = await addPerson(env, now, name, tz, hash);
@@ -185,7 +186,7 @@ export const afterSignIn = {
   // The server never sends an invitation. The user shares the link themselves.
   async invite(env, me, b, now) {
     const id = me.person;
-    const name = words(b.name, 20),
+    const name = oneLine(b.name, 20),
       s = (await load(env, id)).state,
       code = newCode();
     if (!name) throw new Problem('Enter their first name.');

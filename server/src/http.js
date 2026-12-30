@@ -22,9 +22,3 @@ export class Problem extends Error {
     this.status = status;
   }
 }
-// Text someone typed, without control characters. Line breaks are kept.
-export const words = (v, max) =>
-  String(v || '')
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
-    .trim()
-    .slice(0, max);

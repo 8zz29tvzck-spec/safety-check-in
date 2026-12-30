@@ -1,38 +1,15 @@
-const $ = id => document.getElementById(id),
-  show = (el, yes) => {
-    el.hidden = !yes;
-  };
+import { $, call, sizeText } from './shared.js';
+
+const show = (el, yes) => {
+  el.hidden = !yes;
+};
 let busy = false,
   last = '',
   updated = '',
   unanswered = { what: '', key: '' };
-// Text follows the phone's own size, and "Larger text" if it is on in the app.
-{
-  const el = document.documentElement,
-    n = Math.min(28, parseFloat(getComputedStyle(el).fontSize) * (localStorage.large === '1' ? 1.25 : 1));
-  el.style.fontSize = `${n}px`;
-  el.classList.toggle('big', n > 20.5);
-}
-const lost = () =>
-  Object.assign(
-    new Error("No connection to the server. We can't tell if that went through. Check before you try again."),
-    { lost: true }
-  );
+sizeText();
 async function api(body) {
-  let res;
-  const headers = { 'x-link': location.hash.slice(1) };
-  try {
-    res = await fetch(
-      '/api/contact',
-      body
-        ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }
-        : { headers }
-    );
-  } catch {
-    throw lost();
-  }
-  if (res.status >= 500) throw lost();
-  const out = await res.json().catch(() => ({ error: 'The server had a problem. Try again.' }));
+  const out = await call('contact', body, { 'x-link': location.hash.slice(1) });
   if (out.error) throw new Error(out.error);
   return out;
 }

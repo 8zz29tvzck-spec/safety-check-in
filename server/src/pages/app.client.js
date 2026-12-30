@@ -1,5 +1,7 @@
-const $ = id => document.getElementById(id),
-  MIN = 60000;
+import { unb64 as bytes } from '../secrets.js';
+import { $, call, sizeText } from './shared.js';
+
+const MIN = 60000;
 const DEMO = 'https://8zz29tvzck-spec.github.io/safety-check-in/';
 const iOS =
   /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -26,14 +28,6 @@ const useJoin = () => {
   return c;
 };
 const now = () => Date.now() + skew;
-// Text follows the phone's own size. "Larger text" adds a quarter.
-function sizeText() {
-  const el = document.documentElement;
-  el.style.fontSize = '';
-  const n = Math.min(28, parseFloat(getComputedStyle(el).fontSize) * (localStorage.large === '1' ? 1.25 : 1));
-  el.style.fontSize = `${n}px`;
-  el.classList.toggle('big', n > 20.5);
-}
 sizeText();
 
 // Building blocks
@@ -192,12 +186,6 @@ const planText = p =>
     ? `Every ${p.every} hours, from ${clock(p.time)}${p.quiet ? `. Quiet ${clock(p.quiet[0])} to ${clock(p.quiet[1])}` : ''}`
     : `${daysText(p.days)} at ${clock(p.time)}`;
 
-// The change may have been saved even though no answer came back, so the app never says that nothing changed.
-const lost = () =>
-  Object.assign(
-    new Error("No connection to the server. We can't tell if that went through. Check before you try again."),
-    { lost: true }
-  );
 // Asks up to three times. The key lets the server recognise a repeat, so nothing happens twice.
 async function actOnce(body) {
   for (let i = 1; ; i++)
@@ -216,17 +204,7 @@ function keyFor(body) {
   return unanswered.key;
 }
 async function api(name, body) {
-  let res;
-  try {
-    res = await fetch(
-      `/api/${name}`,
-      body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}
-    );
-  } catch {
-    throw lost();
-  }
-  if (res.status >= 500) throw lost();
-  const out = await res.json().catch(() => ({ error: 'The server had a problem. Try again.' }));
+  const out = await call(name, body);
   if (out.setup) {
     d = null;
     draw('setup');
@@ -1865,7 +1843,6 @@ async function readPush() {
     if (['', 'settings', 'notifications'].includes(here())) draw();
   }
 }
-const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function turnOn() {
   say();
   try {

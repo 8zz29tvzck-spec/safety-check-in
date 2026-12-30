@@ -2,10 +2,8 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { fileURLToPath } from 'node:url';
 import { CODE, PIN, start } from '../helpers/rig.js';
 
-const FONT = fileURLToPath(new URL('../../../fonts/figtree.woff2', import.meta.url));
 let browser;
 before(async () => {
   browser = await chromium.launch();
@@ -26,12 +24,6 @@ async function open(r, [width, height, text]) {
     locale: 'en-AU',
     serviceWorkers: 'block'
   });
-  // The app's own font, from this repository, so words are as wide as people see them.
-  await context.route(/github\.io/, x =>
-    x.request().url().endsWith('.woff2')
-      ? x.fulfill({ path: FONT, contentType: 'font/woff2', headers: { 'access-control-allow-origin': '*' } })
-      : x.abort()
-  );
   const p = await context.newPage();
   r.contexts.push(context);
   await (await context.newCDPSession(p)).send('Page.setFontSizes', { fontSizes: { standard: text } });

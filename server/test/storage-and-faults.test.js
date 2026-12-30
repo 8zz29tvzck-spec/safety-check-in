@@ -1,6 +1,6 @@
 // What is kept, what is deleted, and what happens when one person's record or phone has a fault. Each test has its own database.
 import assert from 'node:assert/strict';
-import { DAY, MIN, PIN, SECRET, using } from './helpers/rig.js';
+import { DAY, MIN, PIN, SECRET, migrate, using } from './helpers/rig.js';
 const alex = r => r.alex();
 const state = async (r, id) =>
   JSON.parse(await r.db.prepare('SELECT state FROM people WHERE id = ?').bind(id).first('state'));
@@ -61,6 +61,27 @@ using('a contact sees the trip plan when the usual check-in is missed first', as
   assert.equal((await see()).plan, undefined);
 });
 
+using('who watches whom is put right each day, whatever an older version of the server left behind', async r => {
+  const a = await alex(r),
+    mia = await r.contact(a, 'Mia'),
+    sam = await r.contact(a, 'Sam');
+  const watched = async p => (await p.status()).watching.map(w => w.name);
+  await r.db.prepare('DELETE FROM watchers WHERE watcher = ?').bind(mia.id).run();
+  await r.db.prepare('INSERT INTO watchers VALUES (?, ?)').bind(mia.id, sam.id).run();
+  assert.deepEqual(await watched(mia), []);
+  assert.deepEqual(await watched(sam), ['Alex']); // a row that is wrong shows nothing
+  await r.minutes(1);
+  assert.deepEqual(await watched(mia), ['Alex']);
+  assert.equal(await r.count('watchers'), 2);
+});
+using('the numbered change that adds watchers fills it from the records already there', async r => {
+  const a = await alex(r),
+    mia = await r.contact(a, 'Mia');
+  await r.db.prepare("INSERT INTO people (name, code, pin, state, created) VALUES ('x', 'x', '', '{', 1)").run();
+  await r.db.prepare('DROP TABLE watchers').run();
+  await migrate(r.db, '0003', '0004');
+  assert.deepEqual((await r.db.prepare('SELECT * FROM watchers').all()).results, [{ owner: 1, watcher: mia.id }]);
+});
 using('old messages, history, invitations and unused phones are deleted, and recent ones are kept', async r => {
   const a = await alex(r),
     old = r.now - 31 * DAY,

@@ -1,6 +1,7 @@
 // A person's usual check-ins and one timer can run side by side. Each is a "track" with the same steps (rules.js).
 // The usual check-ins are the state itself. The timer is kept in state.side.
-import { TIMER_MINUTES, advance, isLive, letter, moves as one, nextAt, open, withdraw } from './rules.js';
+import { oneLine } from './text.js';
+import { TIMER_MINUTES, advance, isLive, letter, calm, moves as one, nextAt, open, withdraw } from './rules.js';
 
 const MIN = 60000;
 const SHARED = ['name', 'tz', 'contacts', 'time', 'grace', 'every', 'days', 'quiet', 'method'];
@@ -46,52 +47,44 @@ export function advanceAll(state, now) {
   return { state: s, ...join(first, second) };
 }
 
-const clean = (v, max) =>
-  String(v || '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .trim()
-    .slice(0, max);
-
 export const MOST_CONTACTS = 5;
-// A new person has no check-ins until they choose a time.
+// A new person has no check-ins until they choose a time. ids: how many contacts they have ever had.
 export const blank = (name, tz) => ({
   name,
   tz,
   contacts: [],
   time: '09:00',
   grace: 30,
+  every: 0,
+  days: null,
+  quiet: null,
   method: 'tap',
+  noAsks: false,
+  ask: null,
+  last: 0,
   phase: 'off',
   due: 0,
   base: 0,
   next: 0,
-  quick: false,
-  sos: false,
-  turn: -1,
-  told: [],
-  opened: [],
-  texts: [],
-  cant: [],
-  alertedAt: 0,
-  alertAt: 0,
-  undo: null,
-  handler: -1,
+  ...calm(),
+  side: null,
   run: 0,
   runs: 0,
   seq: 0,
   ids: 0
 });
-// ids: how many contacts there have ever been. A contact keeps the id they are given here, and nobody gets it again.
+// A contact keeps the id they are given here, and nobody gets it again.
 export const addContact = (s, contact) => s.contacts.push({ id: s.ids++, ...contact });
-// Records saved before contacts had ids used their place in the list. Those places become the ids, so links already sent still work.
-export function upgrade(s) {
-  if (s.ids == null) {
-    s.contacts.forEach((c, i) => (c.id = i));
+// Brings a record saved by an older version up to date, so nothing else needs to allow for one.
+export function upgrade(old) {
+  const s = { ...blank(old.name, old.tz), ...old };
+  // Contacts used to be known by their place in the list. Those places become the ids, so links already sent still work.
+  if (old.ids == null) {
+    s.contacts = s.contacts.map((c, id) => ({ ...c, id }));
     s.ids = s.contacts.length;
   }
   return s;
 }
-
 // Changes the list. Anyone who is gone from it leaves every alert too, and those still in it carry on.
 function setContacts(s, now, list) {
   const before = s.contacts,
@@ -162,11 +155,8 @@ export const moves = {
       due: 0,
       base: 0,
       next: 0,
-      quick: false,
-      sos: false,
-      undo: null,
-      side: null,
-      texts: []
+      ...calm(),
+      side: null
     });
     return { events: ['Check-ins turned off'], cancel };
   },
@@ -198,17 +188,7 @@ export const moves = {
       due,
       base: due,
       next: due - 10 * MIN,
-      quick: false,
-      sos: false,
-      turn: -1,
-      told: [],
-      opened: [],
-      texts: [],
-      cant: [],
-      alertedAt: 0,
-      alertAt: 0,
-      undo: null,
-      handler: -1,
+      ...calm(),
       run: s.runs
     };
     return {
@@ -232,7 +212,7 @@ export const moves = {
     const next = Array.isArray(list)
       ? list
           .slice(0, MOST_CONTACTS + 1)
-          .map(c => (c?.user ? known(c) : { id: known(c)?.id, name: clean(c?.name, 20), app: !!c?.app }))
+          .map(c => (c?.user ? known(c) : { id: known(c)?.id, name: oneLine(c?.name, 20), app: !!c?.app }))
       : [];
     if (next.some(c => !c)) return { error: 'That contact has left. Open this screen again.' };
     if (next.length > MOST_CONTACTS) return { error: `Choose up to ${MOST_CONTACTS} contacts.` };

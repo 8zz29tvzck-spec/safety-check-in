@@ -139,9 +139,13 @@ test('changing the order or a name keeps who is who', () => {
 test('records saved before contacts had ids keep working, and so do links already sent', () => {
   const p = three(),
     link = p.linkOf('Lee');
-  delete p.s.ids;
-  for (const c of p.s.contacts) delete c.id;
-  upgrade(p.s);
+  // The fields that the oldest live record has. No later one can be relied on.
+  const kept =
+    'name tz time grace contacts phase due next quick sos turn told opened texts cant alertedAt alertAt undo handler runs run seq last base ask';
+  p.s = upgrade(
+    Object.fromEntries(kept.split(' ').map(k => [k, k === 'contacts' ? p.s.contacts.map(({ id, ...c }) => c) : p.s[k]]))
+  );
+  assert.deepEqual([p.s.method, p.s.side, p.s.every], ['tap', null, 0]);
   p.says('Lee', 'handle', { link });
   p.joins('Zoe', 9);
   assert.deepEqual(

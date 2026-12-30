@@ -236,6 +236,24 @@ export function open(s, id) {
   return { events: [`${byId(s, id).name} opened the alert`] };
 }
 
+// Nothing is wrong, and nothing is being tested or paused.
+export const calm = () => ({
+  quick: false,
+  held: null,
+  testEnds: 0,
+  sos: false,
+  alertAt: 0,
+  alertedAt: 0,
+  turn: -1,
+  told: [],
+  opened: [],
+  texts: [],
+  cant: [],
+  handler: -1,
+  asked: false,
+  undo: null,
+  pausedUntil: 0
+});
 function schedule(s, after) {
   // A timer happens once. It has nothing to go back to.
   const due = s.timer ? s.due : nextDue(s.time, s.tz, after, s);
@@ -244,20 +262,7 @@ function schedule(s, after) {
     due,
     base: due,
     next: s.timer ? 0 : due - TIMING.normal.remindBefore * MIN,
-    quick: false,
-    sos: false,
-    turn: -1,
-    told: [],
-    opened: [],
-    texts: [],
-    cant: [],
-    alertedAt: 0,
-    alertAt: 0,
-    undo: null,
-    handler: -1,
-    pausedUntil: 0,
-    held: null,
-    testEnds: 0
+    ...calm()
   });
   if (!s.timer) s.run = s.runs = s.runs + 1;
 }
@@ -337,7 +342,7 @@ export function withdraw(s, gone, before, now, out) {
 // busy: contacts are already dealing with another alert for this person, so a second one is not started.
 export function advance(state, now, busy = false) {
   const s = structuredClone(state),
-    out = s.quick && now >= (s.testEnds || 0) ? testOver(s, now) : { messages: [], events: [] };
+    out = s.quick && now >= s.testEnds ? testOver(s, now) : { messages: [], events: [] };
   for (const t of s.texts.filter(t => t.at <= now)) {
     out.messages.push(toContact(s, t.i, t.kind, {}, 'text'));
     out.events.push(
@@ -437,7 +442,7 @@ export const moves = {
   quickTest(s, now) {
     const t = TIMING.quick,
       cancel = { run: s.run },
-      { phase, due, base, next, pausedUntil = 0 } = s;
+      { phase, due, base, next, pausedUntil } = s;
     schedule(s, now);
     Object.assign(s, {
       quick: true,

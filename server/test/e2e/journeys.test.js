@@ -18,7 +18,7 @@ async function open(r, zone = 'Australia/Sydney') {
     locale: 'en-AU',
     serviceWorkers: 'block'
   });
-  await context.route(/github\.io/, x => x.abort());
+  context.on('request', x => r.asked.push(new URL(x.url()).origin));
   await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   const p = await context.newPage(),
     errors = [];
@@ -53,9 +53,11 @@ const using = (name, f) =>
   test(name, { timeout: 60000 }, async () => {
     const r = await start();
     r.phones = [];
+    r.asked = [];
     try {
       await f(r);
       for (const p of r.phones) assert.deepEqual(p.errors, []);
+      assert.deepEqual([...new Set(r.asked)], [r.base]); // nothing comes from another site
     } finally {
       for (const p of r.phones) await p.context().close();
       await r.end();
