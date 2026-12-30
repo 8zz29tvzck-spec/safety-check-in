@@ -2,8 +2,10 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { fileURLToPath } from 'node:url';
 import { CODE, PIN, start } from '../helpers/rig.js';
 
+const FONT = fileURLToPath(new URL('../../../fonts/figtree.woff2', import.meta.url));
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(() => browser.close());
@@ -12,11 +14,12 @@ after(() => browser.close());
 const PHONES = [[320, 568, 17], [320, 568, 28], [390, 844, 17], [390, 844, 28]];
 async function open(r, [width, height, text]) {
   const context = await browser.newContext({ viewport: { width, height }, timezoneId: 'Australia/Sydney', locale: 'en-AU', serviceWorkers: 'block' });
-  await context.route(/github\.io/, x => x.abort());
+  // The app's own font, from this repository, so words are as wide as people see them.
+  await context.route(/github\.io/, x => x.request().url().endsWith('.woff2') ? x.fulfill({ path: FONT, contentType: 'font/woff2', headers: { 'access-control-allow-origin': '*' } }) : x.abort());
   const p = await context.newPage(); r.contexts.push(context);
   await (await context.newCDPSession(p)).send('Page.setFontSizes', { fontSizes: { standard: text } });
   p.api = (name, body) => p.evaluate(([n, b]) => fetch(`/api/${n}`, b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : {}).then(x => x.json()), [name, body]);
-  p.show = async (path = '/') => { await p.goto('about:blank'); await p.goto(r.base + path); await p.locator('h1:visible').first().waitFor(); };
+  p.show = async (path = '/') => { await p.goto('about:blank'); await p.goto(r.base + path); await p.locator('h1:visible').first().waitFor(); assert.ok(await p.evaluate(() => document.fonts.ready.then(() => document.fonts.check('16px Figtree')))); };
   return p;
 }
 async function onScreen(p, name, b = p.getByRole('button', { name, exact: true })) {
@@ -56,7 +59,10 @@ describe('small screens and large text', { concurrency: 2 }, () => {
       await p.getByRole('button', { name: 'I need more time' }).click(); await p.getByRole('heading', { name: 'Need more time?' }).waitFor();
 
       await r.minutes(10); const link = (await p.api('status')).messages.find(m => m.link !== '/').link, c = await open(r, phone); await c.show(link);
-      await onScreen(c, 'I\'m handling it'); assert.deepEqual(await faults(c), [], 'contact');
+      await onScreen(c, 'I\'m handling it');
+      // Only pretend contacts get the note, which takes the room Call has on a small phone.
+      await c.addStyleTag({ content: '#testNote{display:none!important}' }); await onScreen(c, 'Call Christopher', c.locator('#call'));
+      assert.deepEqual(await faults(c), [], 'contact');
       await c.getByRole('button', { name: 'Christopher is safe' }).click(); assert.deepEqual(await faults(c), [], 'are they safe');
       await c.getByRole('button', { name: 'Not yet, keep the alert on' }).click();
       await c.getByRole('button', { name: 'I can\'t help right now' }).click(); await c.getByText('You said you can\'t help').waitFor();

@@ -11,8 +11,8 @@ header{background:var(--sky);color:var(--on-sky);padding:calc(env(safe-area-inse
 header p{margin-left:auto;font-size:.875rem;font-weight:600;text-align:right}
 header span{font-weight:400}
 #name{font-weight:750;letter-spacing:-.01em;flex:none}
-.big header:has(#name:not([hidden])){flex-wrap:wrap;gap:0 14px}
-.big #name:not([hidden])~p{margin-left:0;text-align:left;flex:1 0 100%}
+.big header{flex-wrap:wrap;gap:0 14px}
+.big header p{margin-left:0;text-align:left;flex:1 0 100%}
 @media (max-width:359px){header:has(#name:not([hidden])){flex-wrap:wrap;gap:0 14px}#name:not([hidden])~p{margin-left:0;text-align:left;flex:1 0 100%}}
 #back,#home{width:auto;min-height:44px;margin:-8px 0 -8px -8px;padding:0 10px 0 0;border:0;background:none;color:inherit;display:flex;align-items:center;gap:2px;font-size:1rem;font-weight:600;flex:none;text-decoration:none}
 main{flex:1;display:flex;flex-direction:column;width:100%;max-width:520px;margin:0 auto}
@@ -78,6 +78,9 @@ button.door.lit:active{background:#F0B92C}
 @media (max-height:700px){.door:not(.small){margin-top:-34px;width:204px;height:188px;border-radius:102px 102px 12px 12px}.door b{inset:100px 0 0}.sky{gap:8px;padding-top:4px}.wall{gap:11px}}
 /* On a short phone the countdown needs the room more than the door does. */
 @media (max-height:700px){.wall:has(~.answer) .door{width:230px;height:84px;margin-top:-22px;border-radius:42px 42px 12px 12px}.wall:has(~.answer) .fan{display:none}.wall:has(~.answer) .door b{inset:0}}
+/* On an alert, calling and answering come before the drawing when there is little room. */
+@media (max-height:700px){.night .wall:has(.small),.night .roof:has(+.wall .small){display:none}}
+.big .night .wall:has(.small),.big .night .roof:has(+.wall .small){display:none}
 
 button,input,textarea{font:inherit;color:inherit}
 button{width:100%;min-height:54px;padding:10px 16px;border:2px solid var(--edge);border-radius:14px;background:#fff;color:var(--act);font-size:1.0625rem;font-weight:650;cursor:pointer}
@@ -95,7 +98,7 @@ button.link{width:auto;min-height:44px;padding:0;border:0;background:none;text-d
 .busy main button{opacity:.65;cursor:progress}
 .tools,.chips,.two{display:flex;gap:10px}
 .tools>*,.two>*{flex:1;min-width:0}
-button.tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:64px;padding:8px 4px;border:0;background:var(--pane);color:#fff;font-size:.9375rem}
+button.tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:64px;padding:8px 4px;border:0;background:var(--pane);color:#fff;font-size:min(.9375rem,6vw)}
 a{color:var(--act);font-weight:650;text-underline-offset:3px}
 a.button{display:flex;align-items:center;justify-content:center;min-height:60px;padding:10px 16px;border-radius:14px;background:var(--red);color:#fff;font-size:1.125rem;text-align:center;text-decoration:none}
 .night .sky a.button{background:var(--lit);color:#0E3130;min-height:76px;font-size:1.25rem}
