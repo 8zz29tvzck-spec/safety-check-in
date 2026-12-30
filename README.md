@@ -1,6 +1,6 @@
-# Deadman's Switch prototype
+# If I Go Quiet prototype
 
-A clickable prototype of Deadman's Switch, a check-in app: if you miss a check-in, the people you trust are told. It is a demonstration only: it sends no messages, calls nobody and uploads no files. Everything you enter stays in your browser until you press **Start again and clear everything**. All people and details are made up.
+A clickable prototype of If I Go Quiet, a check-in app: if you miss a check-in, the people you trust are told. It is a demonstration only: it sends no messages, calls nobody and uploads no files. Everything you enter stays in your browser until you press **Start again and clear everything**. All people and details are made up.
 
 ## Host it on GitHub Pages
 

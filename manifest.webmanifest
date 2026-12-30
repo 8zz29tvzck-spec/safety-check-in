@@ -1,6 +1,6 @@
 {
-  "name": "Deadman's Switch prototype",
-  "short_name": "Deadman's",
+  "name": "If I Go Quiet prototype",
+  "short_name": "If I Go Quiet",
   "description": "A demonstration only. It sends nothing and calls nobody.",
   "id": "./",
   "start_url": "./",
