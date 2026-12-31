@@ -27,6 +27,9 @@ export const TIMING = {
   }
 };
 
+// A check-in made up to this many minutes before one is due counts as that one.
+export const EARLY = 60;
+
 // What each message says. Change wording here.
 export const WORDS = {
   reminder: p => ['Check-in due soon', `Check in by ${p.dueText}.`],
@@ -48,6 +51,11 @@ export const WORDS = {
   sos: p => [`${p.name} needs help`, `${p.name} asked for help at ${p.dueText}. Open to see what to do.`],
   again: p => [`Still no answer from ${p.name}`, 'Nobody has taken this on yet. Open to respond.'],
   handling: p => [`${p.who} is handling it`, `${p.who} is trying to reach ${p.name}.`],
+  dropped: p => [
+    `${p.who} is no longer handling it`,
+    `Nobody may be trying to reach ${p.name} now. Open if you can help.`
+  ],
+  silent: p => [`No update from ${p.who}`, `Nobody may be trying to reach ${p.name} now. Open if you can help.`],
   update: p => [`Any news about ${p.name}?`, 'Open to give an update, or we will alert the next contact.'],
   clear: p => ['All clear', `${p.name} has checked in and is safe.`],
   testOver: p => ['The test is over', `${p.name} was trying out the app. Nothing was wrong.`],
@@ -59,6 +67,10 @@ export const WORDS = {
   accepted: p => [`${p.who} is now your contact`, "We will alert them if you miss a check-in and don't answer."],
   left: p => [`${p.who} is no longer your contact`, 'Open the app to check who we would alert.'],
   removed: p => [`You are no longer ${p.name}'s contact`, "You won't get any more alerts about them."],
+  unreached: p => [
+    `${p.who} can't get alerts`,
+    'Their notifications have stopped. Ask them to open the app and turn them on.'
+  ],
   ask: p => [`${p.who} asks if you are OK`, "Open the app and tap I'm OK. This isn't an alert."],
   askOk: p => [`${p.name} is OK`, 'They answered your request.'],
   // Used instead of the words above when a timer runs out.
@@ -73,6 +85,8 @@ export const WORDS = {
   // Used when the user is told what a contact did.
   user: {
     handling: p => [`${p.who} is handling it`, 'Check in with your PIN if you are OK.'],
+    dropped: p => [`${p.who} is no longer handling it`, 'We are still trying your contacts.'],
+    silent: p => [`No update from ${p.who}`, 'We are trying your contacts again.'],
     news: p => [`${p.who}: ${p.news}`, 'Check in with your PIN if you are OK.'],
     clearBy: p => [`${p.who} said you are safe`, 'The alert has ended.'],
     reopened: p => ['Alert active again', `${p.who} took back the all clear.`],
@@ -311,18 +325,31 @@ function tell(s, { id, name, user }, kind, now, out) {
 function tellEveryone(s, now, out) {
   s.contacts.forEach(c => tell(s, c, 'sos', now, out));
 }
+// Whoever was handling it no longer is. Everyone who thought they were is told, except contacts who have just been asked to act.
+// kind: "dropped" if they said so or left, "silent" if they stopped answering.
+function tellDropped(s, id, who, kind, out) {
+  const asked = out.messages.map(m => m.contact);
+  for (const x of s.told)
+    if (x !== id && !asked.includes(x)) out.messages.push(toContact(s, x, kind, { who }, reach(s, x)));
+}
 function cannotHelp(s, id, now, out) {
+  const handling = s.handler === id;
   s.cant.push(id);
   s.texts = s.texts.filter(x => x.i !== id);
   if (s.contacts.every(c => s.cant.includes(c.id))) {
     Object.assign(s, { phase: 'alert', handler: -1, next: now + timing(s).nextContactAfter * MIN });
     out.events.push('Nobody can help yet. Trying everyone again soon');
   } else if (s.turn === id) alertNext(s, now, out);
+  if (!handling) return;
+  const { name: who } = byId(s, id);
+  tellDropped(s, id, who, 'dropped', out);
+  out.messages.push(toUser(s, 'dropped', { who }));
 }
 // Takes contacts out of one alert, or out of the record that an all clear would bring back. If they were next or handling it, the next contact is alerted now.
 // before: the list as it was, to keep the order.
 export function withdraw(s, gone, before, now, out) {
   const left = id => gone.includes(id),
+    handler = before.find(c => c.id === s.handler && left(c.id)),
     waiting = isLive(s) && left(s.turn);
   if (left(s.turn)) {
     const earlier = before
@@ -343,7 +370,10 @@ export function withdraw(s, gone, before, now, out) {
   if (!out || !isLive(s)) return;
   // With nobody left to alert, the person is reminded instead.
   if (!s.contacts.length) Object.assign(s, { phase: 'last', next: now });
-  else if (waiting) alertNext(s, now, out);
+  else {
+    if (waiting) alertNext(s, now, out);
+    if (handler) tellDropped(s, handler.id, handler.name, 'dropped', out); // The person hears that they left.
+  }
 }
 
 // Runs every step that is due. Late steps keep a warning gap, so a server delay never skips straight to alerting contacts.
@@ -404,8 +434,11 @@ export function advance(state, now, busy = false) {
         ask(s, s.handler, 'update', now, out);
         out.events.push(`${byId(s, s.handler).name} asked for an update`);
       } else {
-        s.turn = s.handler;
+        const { id, name: who } = byId(s, s.handler);
+        s.turn = id;
         alertNext(s, now, out);
+        tellDropped(s, id, who, 'silent', out);
+        out.messages.push(toUser(s, 'silent', { who }));
       }
     } else break;
     if (s.next > now) break;
@@ -419,19 +452,23 @@ function resolve(s, now, kind, who, out, skip = -1) {
 }
 
 // Goes back to the usual check-ins once an alert, a missed check-in or a test is over.
-const settle = (s, now) => (s.quick ? endTest(s, now) : schedule(s, s.sos ? now : Math.max(now, s.due)));
+// from: check-ins up to then need no answer.
+const settle = (s, now, from = now) => (s.quick ? endTest(s, now) : schedule(s, s.sos ? from : Math.max(from, s.due)));
+// Too soon to count as the next check-in.
+export const tooEarly = (s, now) => s.phase === 'wait' && s.due - now > EARLY * MIN;
 
 // What each action does to one track. Whether it is allowed is decided in allowed.js. Only the request itself is checked here.
 export const moves = {
   checkIn(s, now) {
     const out = { messages: [], events: [], cancel: { run: s.run } },
       live = isLive(s),
-      quick = s.quick;
+      quick = s.quick,
+      from = now + EARLY * MIN;
     s.last = now;
     s.undo = null; // The person has answered, so an earlier all clear stands.
-    if (s.phase === 'wait' && !quick && !s.timer) return { events: ['Checked in early'] };
+    if (tooEarly(s, now) && !quick && !s.timer) return { events: ['Checked in early'] };
     if (s.phase === 'paused') {
-      schedule(s, now);
+      schedule(s, from);
       return { ...out, events: ['Checked in and resumed'] };
     }
     if (live) resolve(s, now, 'clear', '', out);
@@ -444,7 +481,7 @@ export const moves = {
             ? 'Timer ended'
             : 'Checked in'
     );
-    settle(s, now);
+    settle(s, now, from);
     return out;
   },
   quickTest(s, now) {

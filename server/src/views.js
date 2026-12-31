@@ -6,7 +6,7 @@ import { getMeta } from './meta.js';
 import { allClear, messagesOf } from './outbox.js';
 import { eventsOf, load, stuckSince, watchedBy } from './people.js';
 import { phonesOf } from './phones.js';
-import { TIMING, UPDATES, describe, describeTo, isLive, nextDue } from './rules.js';
+import { EARLY, TIMING, UPDATES, describe, describeTo, isLive, nextDue } from './rules.js';
 import { linkFor } from './secrets.js';
 import { MOST_CONTACTS, planFor, running, trackOf } from './tracks.js';
 import { readDetails } from './vault.js';
@@ -79,7 +79,8 @@ export async function homeView(env, me, now) {
       remindBefore: timing.remindBefore,
       lastWarningBefore: timing.lastWarningBefore,
       textAfter: timing.textAfter,
-      nextContactAfter: timing.nextContactAfter
+      nextContactAfter: timing.nextContactAfter,
+      early: EARLY
     },
     can: can(s, now),
     main: { ...showTrack(s, s), nextDue: s.phase === 'paused' ? nextDue(s.time, s.tz, s.pausedUntil, s) : s.due },

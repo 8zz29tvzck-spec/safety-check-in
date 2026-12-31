@@ -27,9 +27,13 @@ A contact keeps the same `id` for good. It is never given to someone else, becau
 
 It runs on a Cloudflare Worker with a D1 database, a one minute timer, and two secrets: `APP_SECRET` (random text) and `VAPID_KEY` (a P-256 private key as JSON). Changing either one breaks sign-in or notifications for everyone. Sign-in and invitation codes are stored only as keyed hashes. Emergency details (with an optional mobile number for the Call button), notes and trip plans are encrypted with a key made from `APP_SECRET`, and a contact's page gets them only during an alert. Keep keys, codes, names and phone numbers out of this repository.
 
+A check-in made up to an hour early (`EARLY` in `rules.js`) counts as the next one.
+
 "Get help now" alerts every contact at once, unless the person chooses to go in order under Settings. If nobody responds, contacts are reminded one at a time. A missed check-in always goes in order.
 
 A quick test ends by itself after 15 minutes, and the usual check-ins come back as they were. Each change the app makes carries a `key`, so sending it again changes nothing.
+
+If the contact who is handling an alert drops out or stops answering, everyone who was told they were handling it hears about it. If a contact's notifications stop, the person gets one message.
 
 Messages can be up to a minute late because the timer runs once a minute. If a message fails it is tried again for two hours.
 

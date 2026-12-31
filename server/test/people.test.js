@@ -151,6 +151,22 @@ using('a real contact is alerted on their own phone only', async r => {
   assert.deepEqual(mia.news(), ['All clear']);
   assert.equal((await mia.status()).watching[0].alert, '');
 });
+using("the person is told once when a contact's notifications stop, and not about one who never had them", async r => {
+  const { a, mia } = await pair(r);
+  await r.contact(a, 'Sam'); // joined, but has not turned notifications on
+  await r.minutes(2);
+  a.news();
+  await r.db.prepare('DELETE FROM subs WHERE person = ?').bind(mia.id).run();
+  await r.minutes(3);
+  assert.deepEqual(a.news(), ["Mia can't get alerts"]);
+  await mia.subscribe('mia-again');
+  await r.minutes(2);
+  assert.deepEqual(a.news(), []);
+  assert.ok((await a.status()).events.some(e => e.text === 'Mia can get alerts again'));
+  await r.db.prepare('DELETE FROM subs WHERE person = ?').bind(mia.id).run();
+  await r.minutes(2);
+  assert.deepEqual(a.news(), ["Mia can't get alerts"]);
+});
 using("a quick test says TEST on a real contact's phone", async r => {
   const { a, mia } = await pair(r);
   await a.act('quickTest');

@@ -1,7 +1,18 @@
 // A person's usual check-ins and one timer can run side by side. Each is a "track" with the same steps (rules.js).
 // The usual check-ins are the state itself. The timer is kept in state.side.
 import { oneLine } from './text.js';
-import { TIMER_MINUTES, advance, isLive, letter, calm, moves as one, nextAt, open, withdraw } from './rules.js';
+import {
+  TIMER_MINUTES,
+  advance,
+  isLive,
+  letter,
+  calm,
+  moves as one,
+  nextAt,
+  open,
+  tooEarly,
+  withdraw
+} from './rules.js';
 
 const MIN = 60000;
 const SHARED = ['name', 'tz', 'contacts', 'time', 'grace', 'every', 'days', 'quiet', 'method', 'helpAll'];
@@ -132,6 +143,20 @@ export const between = {
     return { messages: [letter(s, 'ask', 0, c.name)], events: [`${c.name} asked if you are OK`] };
   }
 };
+// Notices when a real contact's notifications stop or start again. reachable: everyone whose notifications are on.
+// Someone who has never had them on is not news: the app shows that until they do.
+export function noteReach(s, reachable) {
+  const out = { messages: [], events: [] },
+    changed = s.contacts.filter(c => c.user && !!c.reached !== reachable.has(c.user));
+  for (const c of changed) {
+    if (c.reached) {
+      out.messages.push(letter(s, 'unreached', 0, c.name));
+      out.events.push(`${c.name} can't get alerts, because their notifications have stopped`);
+    } else if (c.reached === false) out.events.push(`${c.name} can get alerts again`);
+    c.reached = !c.reached;
+  }
+  return changed.length ? out : null;
+}
 const answerAsk = (s, now) => {
   const a = s.ask;
   s.ask = null;
@@ -172,7 +197,7 @@ export const moves = {
   // One tap answers everything that is waiting for an answer. A timer that is still running carries on.
   checkIn(s, now) {
     const answer = running(s) && !['wait', 'reminded'].includes(s.side.phase),
-      waiting = ['wait', 'paused'].includes(s.phase) && !s.quick;
+      waiting = (s.phase === 'paused' || tooEarly(s, now)) && !s.quick;
     const outs = [];
     s.undo = null;
     if (s.side) s.side.undo = null;

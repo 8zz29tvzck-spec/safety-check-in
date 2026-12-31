@@ -74,6 +74,65 @@ test('checking in on time sends nothing more, and the next one is a day later', 
   p.until(due + 2 * HOUR);
   assert.deepEqual(p.log(due), ['-10 Alex reminder']);
 });
+test('a check-in up to an hour early counts, and nothing is sent for that one', () => {
+  const p = new Person(),
+    { due } = p;
+  p.until(due - HOUR);
+  assert.deepEqual(p.act('checkIn'), []);
+  assert.equal(p.due, due + DAY);
+  p.act('checkIn'); // a second tap changes nothing
+  assert.equal(p.due, due + DAY);
+  p.until(due + DAY - MIN);
+  assert.deepEqual(p.log(due + DAY), ['-10 Alex reminder']);
+});
+test('a check-in more than an hour early leaves the next one as it was', () => {
+  const p = new Person(),
+    { due } = p;
+  p.until(due - 61 * MIN);
+  p.act('checkIn');
+  assert.equal(p.due, due);
+});
+test('an early check-in counts for a check-in that was moved, and for one every few hours', () => {
+  const moved = new Person(),
+    { due } = moved;
+  moved.act('postpone', { minutes: 120 });
+  moved.until(due + 30 * MIN); // the usual time has passed, and the moved one is 90 minutes away
+  moved.act('checkIn');
+  assert.equal(moved.due, due + 2 * HOUR);
+  moved.pass(30);
+  moved.act('checkIn');
+  assert.equal(moved.due, due + DAY);
+  const often = new Person({ every: 4 }),
+    first = often.due;
+  often.until(first - 50 * MIN);
+  often.act('checkIn');
+  assert.equal(often.due, first + 4 * HOUR);
+});
+test('any check-in counts for one due in the next hour: after a pause, a call for help or a timer', () => {
+  for (const before of [
+    p => p.act('pause', { hours: 24 }),
+    p => p.act('sos'),
+    p => {
+      p.act('startTimer', { minutes: 30 });
+      p.until(p.due - 25 * MIN);
+    }
+  ]) {
+    const p = new Person(),
+      { due } = p;
+    p.until(due - (before.length && String(before).includes('startTimer') ? 57 : 40) * MIN);
+    before(p);
+    p.act('checkIn');
+    assert.equal(p.due, due + DAY, String(before));
+  }
+});
+test('being said safe by a contact does not count as a check-in', () => {
+  const p = new Person(),
+    { due } = p;
+  p.until(due - 40 * MIN);
+  p.act('sos');
+  p.says('Mia', 'safe');
+  assert.equal(p.due, due);
+});
 test('an early check-in does not cancel the one that is due', () => {
   const p = new Person(),
     { due } = p;
@@ -166,7 +225,7 @@ test('an all clear goes by app only to someone who opened the alert', () => {
 test('a contact who is handling it is asked for news, then the next contact is alerted', () => {
   const p = alerted(2);
   assert.deepEqual(brief(p.says('Mia', 'handle')), ['Alex handling']);
-  assert.deepEqual(lately(p, 41), ['62 Mia update', '64 Mia update text', '72 Sam alert']);
+  assert.deepEqual(lately(p, 41), ['62 Mia update', '64 Mia update text', '72 Sam alert', '72 Alex silent']);
 });
 test('saying it again, or giving news, starts the half hour again', () => {
   const p = alerted(2);
@@ -213,7 +272,7 @@ test("a contact who can't help passes it on at once", () => {
 test('the contact who is handling it can pass it on too', () => {
   const p = alerted(1);
   p.says('Mia', 'handle');
-  assert.deepEqual(brief(p.says('Mia', 'cant')), ['Sam alert']);
+  assert.deepEqual(brief(p.says('Mia', 'cant')), ['Sam alert', 'Alex dropped']);
 });
 test("someone who was alerted earlier can say they can't help without starting the next message early", () => {
   const p = alerted(6);
@@ -233,7 +292,7 @@ test("a contact who couldn't help can change their mind", () => {
   p.says('Mia', 'cant');
   p.says('Mia', 'handle');
   assert.deepEqual(lately(p, 29), []);
-  assert.deepEqual(brief(p.says('Mia', 'cant')), ['Sam again text']);
+  assert.deepEqual(brief(p.says('Mia', 'cant')), ['Sam again text', 'Alex dropped']);
 });
 
 test('a contact saying the person is safe ends the alert and tells everyone', () => {
@@ -249,7 +308,7 @@ test('an all clear can be taken back for 30 minutes, by the contact who gave it'
   p.pass(30);
   assert.deepEqual(brief(p.says('Mia', 'undo')), ['Sam reopened text', 'Alex reopened']);
   assert.ok(p.alerting);
-  assert.deepEqual(lately(p, 40), ['96 Mia update', '98 Mia update text', '106 Sam again text']);
+  assert.deepEqual(lately(p, 40), ['96 Mia update', '98 Mia update text', '106 Sam again text', '106 Alex silent']);
 });
 test('an all clear cannot be taken back after 30 minutes', () => {
   const p = alerted(6);
@@ -296,4 +355,52 @@ test('texts leave room for a link in one part', () => {
     texts = p.sent.filter(m => m.to !== 'Alex');
   assert.ok(texts.length > 5);
   for (const m of texts) assert.ok(`${m.title}. ${m.body}`.length <= 120, m.title);
+});
+
+// Three contacts who all know, and Sam is handling it.
+function handled() {
+  const p = alerted(11, { contacts: ['Mia', 'Sam', 'Lee'] });
+  p.says('Sam', 'handle');
+  return p;
+}
+test('when the person helping drops out, everyone who thought they were helping is told', () => {
+  const p = handled();
+  assert.deepEqual(
+    brief(p.says('Sam', 'cant')).map(x => x.replace(' text', '')),
+    ['Lee again', 'Mia dropped', 'Alex dropped']
+  );
+  assert.match(p.sent.at(-2).title, /Sam is no longer handling it/);
+  p.says('Mia', 'handle');
+});
+test('when the person helping leaves, the other contacts are told', () => {
+  const p = handled();
+  assert.deepEqual(
+    brief(p.between('leave', 'Sam').sent).map(x => x.replace(' text', '')),
+    ['Alex left', 'Lee again', 'Mia dropped']
+  );
+});
+test('when the person helping stops answering, the other contacts are told there is no update', () => {
+  const p = handled(),
+    from = p.now + 1;
+  p.pass(41);
+  const after = p.sent.filter(m => m.at >= from && m.kind !== 'update').map(m => `${m.to} ${m.kind}`);
+  assert.deepEqual(after, ['Lee again', 'Mia silent', 'Alex silent']);
+  assert.match(p.sent.findLast(m => m.kind === 'silent').title, /No update from Sam/);
+  p.says('Sam', 'handle'); // and Sam can still take it back up
+});
+test('when everyone has said they can not help, and then the last one drops out, the others are told', () => {
+  const p = alerted(6);
+  p.says('Mia', 'cant');
+  p.says('Sam', 'handle');
+  assert.deepEqual(
+    brief(p.says('Sam', 'cant')).map(x => x.replace(' text', '')),
+    ['Mia dropped', 'Alex dropped']
+  );
+});
+test("someone who wasn't handling it can say they can't help without anyone else being told", () => {
+  const p = handled();
+  p.cannot('Mia', 'cant');
+  const q = alerted(1);
+  q.says('Mia', 'cant');
+  assert.ok(!q.sent.some(m => m.kind === 'dropped'));
 });
