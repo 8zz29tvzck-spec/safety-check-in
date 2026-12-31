@@ -398,7 +398,7 @@ export default class Component extends Base {
         if (e) return this.setState({ mailErr: e });
         this.setState({ a: 'item', itemErr: '', mailCode: '', mailKey: '', item: { ...it, mail: [...mails, { to: s.mailTo.trim(), alt: s.mailAlt.trim(), open: way, who, code: way === 'code' ? s.mailCode : '' }], rule: it.rule === 'alert' ? 30 : it.rule } });
       },
-      gotEasy: (firstMail.open || 'easy') === 'easy', gotKey: firstMail.open === 'key', gotCode: firstMail.open === 'code' && !s.mailGot.startsWith('ok'), gotFiles: firstMail.open !== 'key' && (firstMail.open !== 'code' || s.mailGot === 'ok'),
+      gotKey: firstMail.open === 'key', gotCode: firstMail.open === 'code' && !s.mailGot.startsWith('ok'), gotFiles: firstMail.open !== 'key' && (firstMail.open !== 'code' || s.mailGot === 'ok'),
       codeTry: s.mailGot === 'ok' ? '' : s.mailGot, setCodeTry: e => this.setState({ mailGot: e.target.value, mailErr: '' }),
       tryCode: () => { const n = x => String(x || '').replace(/\D/g, ''); this.setState(n(s.mailGot) && n(s.mailGot) === n(firstMail.code) ? { mailGot: 'ok', mailErr: '' } : { mailErr: 'That code is not right. Check it with the person who gave it to you.' }); },
       showEmail: P === 'silent' && s.mailSent, openEmail: set({ c: s.c === 'email' ? 'inbox' : 'email' }), emailLabel: s.c === 'email' ? 'Back to ' + W + '\'s messages' : 'See the email that was sent', emailTo: firstMail.to || '', emailOn: !s.mailOff, emailOff: !!s.mailOff,

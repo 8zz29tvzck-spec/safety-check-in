@@ -1,0 +1,1035 @@
+@font-face {
+  font-family: Figtree;
+  src: url(/fonts/figtree.woff2) format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  font: -apple-system-body;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  --sky: #cde8e4;
+  --on-sky: #0e3130;
+  --wall: #0f4f4c;
+  --pane: #1c6461;
+  --frame: #f4fbf9;
+  --bars: #5e9a95;
+  --ink: #0e3130;
+  --soft: #48605e;
+  --line: #c3d6d3;
+  --edge: #5f7f7c;
+  --act: #0f5a56;
+  --act2: #0b4542;
+  --paper: #f7fbfa;
+  --tint: #ddefec;
+  --care: #ffedbe;
+  --lit: #ffcb45;
+  --red: #a3231c;
+  --red2: #841a14;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    400 1rem/1.45 Figtree,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  accent-color: var(--act);
+  caret-color: var(--act);
+}
+body.night {
+  --sky: #1a2247;
+  --on-sky: #fff;
+  --wall: #0c1230;
+  --pane: #1a2247;
+  --frame: #56619a;
+  --bars: #56619a;
+}
+body.last {
+  --sky: #7d1b16;
+  --wall: #3d0f0d;
+  --pane: #5e1713;
+  --frame: #c9756e;
+  --bars: #a5524c;
+}
+::selection {
+  background: var(--lit);
+  color: #0e3130;
+}
+header {
+  background: var(--sky);
+  color: var(--on-sky);
+  padding: calc(env(safe-area-inset-top) + 10px) 22px 10px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  min-height: calc(env(safe-area-inset-top) + 48px);
+}
+header p {
+  margin-left: auto;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: right;
+}
+header span {
+  font-weight: 400;
+}
+#name {
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  flex: none;
+}
+.big header {
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.big header p {
+  margin-left: 0;
+  text-align: left;
+  flex: 1 0 100%;
+}
+@media (max-width: 359px) {
+  header:has(#name:not([hidden])) {
+    flex-wrap: wrap;
+    gap: 0 14px;
+  }
+  #name:not([hidden]) ~ p {
+    margin-left: 0;
+    text-align: left;
+    flex: 1 0 100%;
+  }
+}
+#back,
+#home {
+  width: auto;
+  min-height: 44px;
+  margin: -8px 0 -8px -8px;
+  padding: 0 10px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 1rem;
+  font-weight: 600;
+  flex: none;
+  text-decoration: none;
+}
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+}
+#screen,
+#page {
+  flex: 1;
+}
+#screen,
+#page,
+#live,
+#mine,
+.sky,
+.wall,
+.body,
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+#screen {
+  padding: 26px 22px calc(env(safe-area-inset-bottom) + 32px);
+}
+.full #screen {
+  padding: 0;
+  gap: 0;
+}
+.full #page {
+  gap: 0;
+}
+.full.night:not(:has(.body)),
+.full:not(:has(.body)) {
+  background: linear-gradient(var(--sky) 50%, var(--wall) 50%);
+}
+#loading {
+  padding: 26px 22px;
+}
+.tabbed main {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 72px);
+}
+.tabbed.full:not(:has(.body)) main {
+  background: var(--wall);
+}
+h1,
+h2,
+p,
+dl,
+dd,
+ol,
+ul {
+  margin: 0;
+}
+h1 {
+  font-size: min(1.875rem, 12vw);
+  line-height: 1.12;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+}
+h2 {
+  font-size: 1.0625rem;
+  line-height: 1.3;
+  font-weight: 650;
+}
+h1,
+h2,
+p {
+  text-wrap: pretty;
+}
+h1:focus {
+  outline: none;
+}
+.quiet {
+  color: var(--soft);
+}
+.centre {
+  text-align: center;
+}
+.gap {
+  flex-grow: 1;
+}
+[hidden] {
+  display: none !important;
+}
+.icon {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+  flex: none;
+}
+.flash:empty {
+  display: none;
+}
+.flash {
+  padding: 14px 22px 0;
+  font-weight: 600;
+}
+.full .flash {
+  background: var(--sky);
+  color: var(--on-sky);
+  padding: 6px 22px 10px;
+}
+.error {
+  color: var(--red);
+}
+.full .error {
+  color: var(--on-sky);
+}
+
+.sky {
+  background: var(--sky);
+  color: var(--on-sky);
+  padding: 12px 22px 14px;
+  gap: 12px;
+}
+.full .sky h1 {
+  font-size: min(2.25rem, 12.5vw);
+}
+.sky h1 + p,
+.sky div > h1 {
+  margin-top: 2px;
+}
+.sky .box,
+.sky .cards {
+  color: var(--ink);
+}
+.sky button.link {
+  color: inherit;
+}
+.roof {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--sky);
+  margin-bottom: -1px;
+}
+.roof path {
+  fill: var(--wall);
+}
+.wall {
+  background: var(--wall);
+  color: #fff;
+  padding: 0 20px 24px;
+  align-items: stretch;
+  gap: 14px;
+  flex: 1;
+}
+.wall:has(.small) {
+  flex: none;
+  padding-bottom: 0;
+}
+.wall .box {
+  color: var(--ink);
+}
+/* The two answers to a missed check-in stay on the screen, however small it is or large the text. */
+.answer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--wall);
+  padding: 4px 20px max(env(safe-area-inset-bottom), 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.answer button.ok {
+  font-size: min(1.625rem, 8.4vw);
+}
+.answer button.help {
+  border-color: #fff;
+}
+.answer :focus-visible {
+  outline-color: #fff;
+  outline-offset: 3px;
+}
+.wall.after {
+  flex: none;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
+}
+.wall:has(~ .answer) {
+  padding-bottom: 0;
+}
+@media (max-height: 700px) {
+  .answer {
+    gap: 10px;
+  }
+  .answer button.ok {
+    min-height: 72px;
+  }
+}
+.door {
+  align-self: center;
+  position: relative;
+  width: 236px;
+  height: clamp(196px, 31vh, 268px);
+  margin: -26px 0 9px;
+  padding: 0;
+  border: 0;
+  border-radius: 118px 118px 12px 12px;
+  background: var(--pane);
+  color: #fff;
+  box-shadow: 0 0 0 7px var(--frame);
+  overflow: hidden;
+  flex: none;
+}
+.fan {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 100%;
+}
+.fan path {
+  fill: none;
+  stroke: var(--bars);
+  stroke-width: 4;
+}
+.door.lit {
+  background: var(--lit);
+  color: #0e3130;
+  --bars: #dc9c16;
+  --frame: #f4fbf9;
+}
+.door b {
+  position: absolute;
+  inset: 122px 0 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  font-size: min(2.75rem, 46px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+}
+.door small {
+  font-size: min(1rem, 19px);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.25;
+  padding: 0 10px;
+}
+button.door.lit:active {
+  background: #f0b92c;
+}
+.tick {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 88px;
+  transform: translateX(-50%);
+  fill: none;
+  stroke: #0e3130;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.door.small {
+  width: 92px;
+  height: 84px;
+  border-radius: 46px 46px 0 0;
+  margin: -22px 0 0;
+  box-shadow: 0 0 0 5px var(--frame);
+  clip-path: inset(-5px -5px 0);
+}
+.small .fan path {
+  stroke-width: 6;
+}
+.small .tick {
+  width: 36px;
+  bottom: 3px;
+}
+#count {
+  font-size: min(3.25rem, 58px);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.body {
+  padding: 24px 22px calc(env(safe-area-inset-bottom) + 28px);
+  background: var(--paper);
+  flex: 1;
+}
+/* Keeps Get help now in view on small phones and when a notice is showing. */
+.sky:has(.box, .cards) ~ .wall .door:not(.small) {
+  margin-top: -34px;
+  width: 204px;
+  height: 182px;
+  border-radius: 102px 102px 12px 12px;
+}
+.sky:has(.box, .cards) ~ .wall .door b {
+  inset: 100px 0 0;
+}
+@media (max-height: 700px) {
+  .door:not(.small) {
+    margin-top: -34px;
+    width: 204px;
+    height: 188px;
+    border-radius: 102px 102px 12px 12px;
+  }
+  .door b {
+    inset: 100px 0 0;
+  }
+  .sky {
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .wall {
+    gap: 11px;
+  }
+}
+/* On a short phone the countdown needs the room more than the door does. */
+@media (max-height: 700px) {
+  .wall:has(~ .answer) .door {
+    width: 230px;
+    height: 84px;
+    margin-top: -22px;
+    border-radius: 42px 42px 12px 12px;
+  }
+  .wall:has(~ .answer) .fan {
+    display: none;
+  }
+  .wall:has(~ .answer) .door b {
+    inset: 0;
+  }
+}
+/* On an alert, calling and answering come before the drawing when there is little room. */
+@media (max-height: 700px) {
+  .night .wall:has(.small),
+  .night .roof:has(+ .wall .small) {
+    display: none;
+  }
+}
+.big .night .wall:has(.small),
+.big .night .roof:has(+ .wall .small) {
+  display: none;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 16px;
+  border: 2px solid var(--edge);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--act);
+  font-size: 1.0625rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+button:active {
+  background: var(--tint);
+}
+button.main {
+  background: var(--act);
+  border-color: var(--act);
+  color: #fff;
+}
+button.main.orange {
+  background: var(--red);
+  border-color: var(--red);
+}
+button.main.white {
+  background: #fff;
+  border-color: #fff;
+  color: var(--act);
+}
+button.help {
+  color: var(--red);
+  border-color: var(--red);
+}
+.wall button.help {
+  border-color: #fff;
+}
+button.clear {
+  background: none;
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.65);
+}
+button.ok {
+  background: var(--lit);
+  border-color: var(--lit);
+  color: #0e3130;
+  min-height: 88px;
+  font-size: 1.625rem;
+  font-weight: 800;
+}
+button.ok:active {
+  background: #f0b92c;
+}
+button.tall {
+  min-height: 66px;
+  font-size: 1.25rem;
+}
+button.link {
+  width: auto;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+  font-size: 1rem;
+  align-self: flex-start;
+}
+.busy main button {
+  opacity: 0.65;
+  cursor: progress;
+}
+.tools,
+.chips,
+.two {
+  display: flex;
+  gap: 10px;
+}
+.tools > *,
+.two > * {
+  flex: 1;
+  min-width: 0;
+}
+button.tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  padding: 8px 4px;
+  border: 0;
+  background: var(--pane);
+  color: #fff;
+  font-size: min(0.9375rem, 6vw);
+}
+a {
+  color: var(--act);
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+a.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: var(--red);
+  color: #fff;
+  font-size: 1.125rem;
+  text-align: center;
+  text-decoration: none;
+}
+.night .sky a.button {
+  background: var(--lit);
+  color: #0e3130;
+  min-height: 76px;
+  font-size: 1.25rem;
+}
+#call {
+  background: var(--act);
+}
+@media (hover: hover) {
+  button:hover {
+    background: var(--tint);
+  }
+  button.main:hover {
+    background: var(--act2);
+  }
+  button.main.orange:hover {
+    background: var(--red2);
+  }
+  button.main.white:hover,
+  button.help:hover {
+    background: #fbeae8;
+  }
+  button.main.white:hover {
+    background: var(--tint);
+  }
+  button.ok:hover,
+  button.door.lit:hover {
+    background: #ffd564;
+  }
+  button.clear:hover,
+  button.tool:hover {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  button.link:hover,
+  #back:hover {
+    background: none;
+  }
+}
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+header :focus-visible,
+.sky > :focus-visible,
+.sky > div > :focus-visible {
+  outline-color: var(--on-sky);
+}
+.wall > :focus-visible,
+.tools :focus-visible {
+  outline-color: #fff;
+  outline-offset: 3px;
+}
+.wall > .door:focus-visible {
+  outline-color: #fff;
+  outline-offset: 9px;
+}
+
+.box {
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.box.blue {
+  background: var(--tint);
+}
+.box.peach {
+  background: var(--care);
+}
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.card {
+  text-align: left;
+  color: var(--ink);
+  padding: 10px 14px;
+  min-height: 60px;
+}
+.card span {
+  display: block;
+  font-size: 0.9375rem;
+  font-weight: 400;
+  color: var(--soft);
+}
+.card[aria-pressed='true'],
+.days button[aria-pressed='true'] {
+  border-color: var(--act);
+  background: var(--tint);
+}
+.list {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+  margin-top: -8px;
+}
+.list .card {
+  border: 0;
+  border-radius: 0;
+  display: block;
+  position: relative;
+  padding-right: 40px;
+}
+.list .card + .card {
+  border-top: 1px solid var(--line);
+}
+.list .card:not(.switch):after {
+  content: '';
+  position: absolute;
+  right: 20px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border: solid var(--edge);
+  border-width: 2px 2px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+.list .card:focus-visible {
+  outline-offset: -4px;
+  border-radius: 14px;
+}
+.switch,
+.list .switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 14px;
+}
+.switch b {
+  flex: 1;
+  font-weight: 650;
+}
+.switch i {
+  font-style: normal;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.switch i:after {
+  content: '';
+  width: 46px;
+  height: 28px;
+  border-radius: 14px;
+  flex: none;
+  background: radial-gradient(circle at 14px 14px, #fff 10px, transparent 10.5px) var(--edge);
+}
+.switch[aria-checked='true'] i:after {
+  background: radial-gradient(circle at 32px 14px, #fff 10px, transparent 10.5px) var(--act);
+}
+.chips .card {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  text-align: center;
+  font-size: 0.9375rem;
+  padding: 8px 4px;
+}
+.chips.four {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.days button {
+  padding: 0;
+  min-height: 48px;
+  color: var(--ink);
+}
+.pair {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pair button.link {
+  flex: none;
+  align-self: center;
+}
+.person {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+label {
+  display: block;
+  font-size: 1rem;
+  font-weight: 650;
+}
+label span {
+  display: block;
+  font-weight: 400;
+  font-size: 0.9375rem;
+  color: var(--soft);
+}
+input,
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 6px;
+  padding: 10px;
+  border: 2px solid var(--edge);
+  border-radius: 12px;
+  background: #fff;
+  font-size: max(16px, 1.0625rem);
+  font-weight: 500;
+}
+input {
+  -webkit-appearance: none;
+  appearance: none;
+}
+textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+.rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rows dt {
+  min-width: 4.75rem;
+  max-width: 55%;
+  overflow-wrap: break-word;
+}
+.rows dd {
+  color: var(--soft);
+  text-align: right;
+}
+.rows.side dt {
+  flex: none;
+  min-width: 4.75rem;
+  font-weight: 650;
+}
+.rows.side dd {
+  flex: 1;
+  text-align: left;
+  color: var(--ink);
+}
+.rows.stack > div {
+  display: block;
+}
+.rows.stack dt {
+  max-width: none;
+  font-weight: 650;
+}
+.rows.stack dd {
+  text-align: left;
+}
+#facts dt {
+  font-weight: 650;
+}
+#facts dd {
+  color: var(--ink);
+}
+ol {
+  padding-left: 24px;
+}
+ol li {
+  margin-bottom: 10px;
+}
+ol li::marker {
+  font-weight: 750;
+}
+#steps {
+  margin-top: 10px;
+}
+.log {
+  list-style: none;
+  padding: 0;
+}
+.log li {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.code {
+  font-size: 1.5rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+  -webkit-user-select: all;
+}
+summary {
+  font-weight: 650;
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+details p {
+  margin: 0 0 12px;
+}
+details .box {
+  margin-bottom: 12px;
+}
+details .box p {
+  margin: 0;
+}
+
+nav {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  max-width: 520px;
+  display: flex;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  padding: 6px 6px calc(env(safe-area-inset-bottom) + 6px);
+}
+nav a {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: min(0.875rem, 17px);
+  color: var(--soft);
+  text-decoration: none;
+  border-radius: 12px;
+  overflow-wrap: normal;
+}
+nav a[aria-current] {
+  color: var(--act);
+  background: var(--tint);
+}
+.reply {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px);
+  background: #fff;
+  border-top: 1px solid var(--line);
+}
+.reply .two button {
+  font-size: 1rem;
+  padding: 8px;
+}
+/* With large text all three answers would fill the screen, so only the first stays in view. */
+.big .reply {
+  display: contents;
+}
+.big #handle {
+  position: sticky;
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  z-index: 1;
+  width: auto;
+  margin: 12px 16px 0;
+  box-shadow: 0 0 0 100vmax #fff;
+  clip-path: inset(-12px -16px calc(-12px - env(safe-area-inset-bottom)));
+}
+.big .reply .two {
+  flex-direction: column;
+  padding: 20px 16px calc(env(safe-area-inset-bottom) + 16px);
+  background: #fff;
+}
+.big .rows > div {
+  display: block;
+}
+.big .rows dt {
+  max-width: none;
+}
+.big .rows dd {
+  text-align: left;
+}
+.big .pair {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.big .two:not(.reply .two),
+.big .chips:not(.four) {
+  flex-direction: column;
+}
+.big nav .icon {
+  width: 22px;
+  height: 22px;
+}
+
+dialog {
+  border: 0;
+  border-radius: 18px;
+  padding: 24px;
+  width: min(420px, calc(100vw - 32px));
+  color: var(--ink);
+  background: #fff;
+}
+dialog::backdrop {
+  background: rgba(6, 20, 30, 0.6);
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+dialog > *,
+dialog form > * {
+  flex-shrink: 0;
+}
+dialog h2 {
+  font-size: 1.25rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .light-up {
+    animation: lit 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .light-up .tick path {
+    stroke-dasharray: 24;
+    animation: draw 0.45s 0.2s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  header,
+  .sky,
+  .roof,
+  .wall {
+    transition: background-color 0.3s;
+  }
+}
+@keyframes lit {
+  from {
+    background: var(--pane);
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}

@@ -4,15 +4,26 @@ Runs the real timers and alert rules for a small group (up to 10 people). Alerts
 
 Each person has their own sign-in code and PIN. A contact is added only when they accept an invitation, which the inviter sends from their own phone: the server never contacts anyone who hasn't joined. A real contact's alerts go to their own phone. If one isn't opened after `textAfter` minutes, a second notification follows. Contacts can also be pretend ones, whose messages come to the user, labelled TEST.
 
-- `src/rules.js`: the timings (`TIMING`), the wording (`WORDS`) and the alert steps. Change these here.
-- `src/tracks.js`: lets one timer run beside the usual check-ins, using the same steps.
-- `src/worker.js`: saves the state, sends the messages, serves the pages. A timer runs it every minute.
-- `src/push.js`: encrypts and signs phone notifications.
-- `src/app.*`, `src/contact.*`: the check-in screen and the page a contact sees.
+In `src/`:
+
+- `rules.js`: the timings (`TIMING`), the wording (`WORDS`) and the alert steps. Change these here.
+- `tracks.js`: lets one timer run beside the usual check-ins, using the same steps. Records from older versions are brought up to date here.
+- `allowed.js`: the one table of what can be done when, and what needs the PIN. The server refuses by it, and the app hides buttons by it.
+- `worker.js`: receives each request and runs the one-minute timer. `handlers.js` has one short function for each thing the app can ask.
+- `people.js`, `outbox.js`, `invites.js`, `phones.js`, `auth.js`, `vault.js`, `meta.js`: each looks after its own part of the database: people and who watches whom, messages, invitations, phones, sign-in and PINs, private details, and the server's own notes.
+- `views.js`: what each screen is told. `push.js`: encrypts and signs phone notifications.
+- `files.js`, `pages/`, `files/`: the check-in app, the page a contact sees, the icons and the font. Nothing is loaded from another site.
+
+Elsewhere:
+
 - `migrations/`: the database, as numbered changes. To change it, add the next number. Never edit one that has been used. Each change must leave the Worker before it working, so a rollback is safe.
 - `wrangler.jsonc`: where and how it runs. `new-copy.mjs`: makes the secrets for a new copy.
 
-`npm ci`, then `npm test` for the rules and the server, and `npm run e2e` for the screens in a real browser (the first time, run `npx playwright install chromium`). `npm run build` writes `dist/worker.js`. All of these run on every pull request.
+`npm ci`, then `npm test` for the rules and the server, and `npm run e2e` for the screens in a real browser (the first time, run `npx playwright install chromium`). `npm run build` writes `dist/worker.js`. `npm run format` tidies the code. All of these run on every pull request.
+
+Each test starts its own server or its own record, so any one can run alone. `random-walk.test.js` lives through 400 made-up histories and checks the promises that must always hold. For other histories, set `WALK_SEED` and `WALK_COUNT` (up to about 1,500 at a time).
+
+A contact keeps the same `id` for good. It is never given to someone else, because alerts and links refer to it.
 
 It runs on a Cloudflare Worker with a D1 database, a one minute timer, and two secrets: `APP_SECRET` (random text) and `VAPID_KEY` (a P-256 private key as JSON). Changing either one breaks sign-in or notifications for everyone. Sign-in and invitation codes are stored only as keyed hashes. Emergency details (with an optional mobile number for the Call button), notes and trip plans are encrypted with a key made from `APP_SECRET`, and a contact's page gets them only during an alert. Keep keys, codes, names and phone numbers out of this repository.
 
@@ -33,7 +44,7 @@ Do this when nobody has an alert on. From this folder, signed in with `npx wrang
 
 ## Go back
 
-- **The code:** `npx wrangler rollback <version>`, with the version you noted. The database stays as it is, which is safe.
+- **The code:** `npx wrangler rollback <version>`, with the version you noted. The database stays as it is, which is safe. Do this when nobody has an alert on: versions before contacts had permanent ids can show the wrong contact's name in an alert that is already running, if the list of contacts has changed.
 - **The database, only if its data was damaged:** `npx wrangler d1 time-travel restore check-in-test --timestamp <time>`. This loses everything saved since that time, including check-ins, so ask everyone to check in again. The free plan goes back 7 days.
 
 ## Set up a new copy

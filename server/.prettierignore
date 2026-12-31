@@ -1,0 +1,5 @@
+dist
+package-lock.json
+# build.mjs joins the lines of these pages, and new indents would become spaces on the screen.
+*.html
+*.md

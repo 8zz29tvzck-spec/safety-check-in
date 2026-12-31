@@ -1,85 +1,161 @@
 // Quick tests must never hide a real check-in, and a call for help must always get through.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TIMING, actions as contactActions } from '../src/rules.js';
-import { actions, advanceAll, anyLive, blank, nextStep, onRun } from '../src/tracks.js';
-const MIN = 60000, T0 = Date.parse('2026-12-27T10:00:00Z'); // 9 pm in Sydney
-// Starts the way a real account does.
-function person(contacts = [{ name: 'Mia', app: true, user: 2 }, { name: 'Sam', app: true, user: 3 }]) {
-  const s = { ...blank('Alex', 'Australia/Sydney'), contacts };
-  assert.ok(!actions.begin(s, T0, { time: '09:00', grace: 30 }).error);
-  return s;
-}
-// Moves time on a minute at a time, saving only when a step is due, as the Worker does.
-function pass(s, from, to) {
-  const sent = [];
-  for (let t = from; t <= to; t += MIN) if (nextStep(s) <= t) { const o = advanceAll(s, t); s = o.state; sent.push(...o.messages.map(m => ({ ...m, at: t }))); }
-  return { s, sent, contacts: sent.filter(m => m.to === 'contact') };
-}
-const act = (s, name, now, extra) => { const o = actions[name](s, now, extra || {}); assert.ok(!o.error, o.error); return o; };
-const contact = (s, run, now, i, action) => { const o = onRun(s, run, t => contactActions.contact(t, now, { i, action })); assert.ok(!o.error, o.error); return o; };
+import { MIN, Person, brief } from './helpers/person.js';
 
+const during = (p, minutes = 6) => {
+  p.act('quickTest');
+  return p.pass(minutes);
+};
+
+test('a quick test runs every step in about seven minutes, marked as a test', () => {
+  const p = new Person({ contacts: [{ name: 'Kim', app: true }, { name: 'Jordan' }] }),
+    from = p.now;
+  during(p, 7);
+  assert.deepEqual(p.log(from), [
+    '1 Alex reminder TEST',
+    '2 Alex alarm TEST',
+    '4 Alex last TEST',
+    '5 Kim alert TEST',
+    '6 Kim alert TEST text',
+    '7 Jordan alert TEST text'
+  ]);
+});
 test('a quick test ends by itself after 15 minutes, and the contacts it reached are told', () => {
-  let s = person(); const due = s.due; act(s, 'quickTest', T0);
-  const r = pass(s, T0, T0 + 60 * MIN);
-  assert.equal(anyLive(r.s), false);
-  assert.equal(r.s.due, due);
-  assert.ok(r.sent.every(m => m.at <= T0 + 15 * MIN));
-  assert.deepEqual(r.contacts.filter(m => m.at === T0 + 15 * MIN && m.kind === 'testOver').map(m => m.who), ['Mia', 'Sam']);
+  const p = new Person(),
+    { due, now } = p;
+  during(p, 60);
+  assert.equal(p.alerting, false);
+  assert.equal(p.due, due);
+  assert.deepEqual(p.log(now, now + 15 * MIN), [
+    '15 Mia testOver TEST text',
+    '15 Sam testOver TEST text',
+    '15 Alex testOver TEST'
+  ]);
 });
 test('a forgotten quick test does not stop the next real alert', () => {
-  let s = person(); const due = s.due; act(s, 'quickTest', due - 60 * MIN);
-  const real = pass(s, due - 60 * MIN, due + 31 * MIN).contacts.filter(m => m.at >= due);
-  assert.deepEqual(real.map(m => [m.kind, m.quick, (m.at - due) / MIN]), [['alert', false, 30]]);
+  const p = new Person(),
+    { due } = p;
+  p.until(due - 60 * MIN);
+  during(p, 91);
+  assert.deepEqual(p.log(due, due), ['0 Alex alarm', '25 Alex last', '30 Mia alert']);
 });
 test('a quick test is refused when a real reminder is less than 15 minutes away', () => {
-  const s = person(), due = s.due;
-  assert.match(actions.quickTest(s, due - 24 * MIN).error, /check-in is too close/);
-  assert.equal(s.due, due); assert.equal(s.quick, false);
+  const p = new Person();
+  new Person().until(p.due - 25 * MIN).act('quickTest');
+  p.until(p.due - 24 * MIN);
+  assert.match(p.refused('quickTest'), /check-in is too close/);
 });
-for (const [how, end] of [['checking in', (s, t) => { act(s, 'checkIn', t); return s; }], ['waiting', (s, t) => pass(s, t, T0 + 20 * MIN).s], ['a contact saying safe', (s, t) => { contact(s, s.run, t, 0, 'safe'); return s; }]]) {
+test('checking in ends a quick test, and tells the contacts it reached', () => {
+  const p = new Person(),
+    { due } = p;
+  during(p);
+  assert.deepEqual(brief(p.act('checkIn')), ['Mia clear TEST text']);
+  assert.equal(p.due, due);
+});
+const ENDINGS = {
+  'checking in': p => p.act('checkIn'),
+  waiting: p => p.pass(10),
+  'a contact saying safe': p => p.says('Mia', 'safe')
+};
+for (const [how, end] of Object.entries(ENDINGS)) {
   test(`ending a quick test by ${how} goes back to a pause`, () => {
-    let s = person(); act(s, 'pause', T0, { hours: 72 }); const until = s.pausedUntil;
-    act(s, 'quickTest', T0); s = pass(s, T0, T0 + 6 * MIN).s; assert.ok(anyLive(s));
-    s = end(s, T0 + 7 * MIN);
-    assert.equal(s.phase, 'paused'); assert.equal(s.pausedUntil, until); assert.equal(nextStep(s), until);
+    const p = new Person();
+    p.act('pause', { hours: 72 });
+    const until = p.now + 72 * 60 * MIN;
+    during(p);
+    assert.ok(p.alerting);
+    end(p);
+    const { length } = p.sent;
+    p.until(until - MIN);
+    assert.equal(p.sent.length, length); // still paused
+    p.refused('begin');
+    assert.deepEqual(p.act('resume'), []);
   });
 }
 test('a quick test keeps a check-in that was moved', () => {
-  const s = person(); act(s, 'postpone', T0, { minutes: 60 }); const moved = s.due;
-  act(s, 'quickTest', T0); act(s, 'checkIn', T0 + 3 * MIN); assert.equal(s.due, moved);
-});
-test('a quick test left running in the old way ends at the next step', () => {
-  let s = person(); act(s, 'quickTest', T0); s = pass(s, T0, T0 + 6 * MIN).s; delete s.testEnds; delete s.held;
-  s = pass(s, T0 + 7 * MIN, T0 + 12 * MIN).s; assert.equal(anyLive(s), false); assert.equal(s.quick, false);
+  const p = new Person();
+  p.act('postpone', { minutes: 60 });
+  const { due } = p;
+  during(p, 3);
+  p.act('checkIn');
+  assert.equal(p.due, due);
 });
 
-test('help during a missed check-in tells everyone already alerted', () => {
-  let s = person(); s = pass(s, s.next, s.due + 36 * MIN).s; const now = s.due + 37 * MIN, o = act(s, 'sos', now);
-  assert.deepEqual(o.messages.map(m => [m.kind, m.who, m.quick]), [['sos', 'Mia', false], ['sos', 'Sam', false]]);
-  assert.ok(anyLive(s)); assert.equal(s.sos, true);
+test('get help now alerts the first contact at once, then the next', () => {
+  const p = new Person(),
+    { now } = p;
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos']);
+  p.pass(6);
+  assert.deepEqual(p.log(now, now + 1), ['2 Mia sos text', '5 Sam sos']);
+});
+test('get help now works while a timer runs, and leaves the timer running', () => {
+  const p = new Person();
+  p.act('startTimer', { minutes: 30 });
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos']);
+  assert.ok(p.timer);
+});
+test('get help now with no contacts says what to do instead', () =>
+  assert.match(new Person({ contacts: [] }).refused('sos'), /call 000/));
+test('help during an alert goes to everyone already told', () => {
+  const p = new Person();
+  p.until(p.due + 37 * MIN);
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos text', 'Sam sos text']);
+  assert.match(p.refused('sos'), /already been told/);
+  const { now } = p;
+  p.pass(5);
+  assert.deepEqual(p.log(now, now + 1), ['5 Mia again text']); // and it carries on from there
 });
 test('help during a quick test is real, and never ends by itself', () => {
-  let s = person(); act(s, 'quickTest', T0); s = pass(s, T0, T0 + 6 * MIN).s; assert.ok(anyLive(s)); const o = act(s, 'sos', T0 + 7 * MIN);
-  assert.deepEqual(o.messages.map(m => [m.kind, m.quick]), [['sos', false]]);
-  const r = pass(s, T0 + 7 * MIN, T0 + 40 * MIN); assert.ok(anyLive(r.s)); assert.ok(r.contacts.length > 2); assert.ok(r.contacts.every(m => !m.quick && m.kind !== 'testOver'));
+  const p = new Person();
+  during(p);
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos text']);
+  const { length } = p.sent;
+  p.pass(60);
+  const after = p.sent.slice(length);
+  assert.ok(p.alerting);
+  assert.ok(after.length > 5);
+  assert.ok(after.every(m => !m.quick && m.kind !== 'testOver'));
 });
 test('help while a contact is handling it tells them, and they keep handling it', () => {
-  let s = person(); s = pass(s, s.next, s.due + 31 * MIN).s; contact(s, s.run, s.due + 32 * MIN, 0, 'handle');
-  const now = s.due + 33 * MIN, o = act(s, 'sos', now);
-  assert.deepEqual(o.messages.map(m => [m.kind, m.who]), [['sos', 'Mia']]); assert.equal(s.phase, 'handling'); assert.equal(s.handler, 0);
-  assert.equal(s.next, now + TIMING.normal.updateAfter * MIN);
+  const p = new Person();
+  p.until(p.due + 31 * MIN);
+  p.says('Mia', 'handle');
+  p.pass(20);
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos']);
+  const { now } = p;
+  p.pass(30);
+  assert.deepEqual(p.log(now, now + 1), ['2 Mia sos text', '30 Mia update']);
 });
 test('help asks a contact who could not help before', () => {
-  let s = person(); s = pass(s, s.next, s.due + 31 * MIN).s; contact(s, s.run, s.due + 32 * MIN, 0, 'cant'); act(s, 'sos', s.due + 33 * MIN);
-  assert.deepEqual(s.cant, []);
+  const p = new Person();
+  p.until(p.due + 31 * MIN);
+  p.says('Mia', 'cant');
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos', 'Sam sos text']);
+  const { length } = p.sent;
+  p.pass(11);
+  assert.ok(p.sent.slice(length).some(m => m.to === 'Mia'));
 });
-test('help during a timer\'s alert goes to the contacts on that alert', () => {
-  let s = person(); const due = s.due; act(s, 'startTimer', T0, { minutes: 30 }); s = pass(s, T0, T0 + 61 * MIN).s; const run = s.side.run;
-  const o = act(s, 'sos', T0 + 62 * MIN);
-  assert.deepEqual(o.messages.map(m => [m.kind, m.who, m.run]), [['sos', 'Mia', run]]); assert.equal(s.side.sos, true); assert.equal(s.phase, 'wait'); assert.equal(s.due, due);
+test("help during a timer's alert goes to the contacts on that alert", () => {
+  const p = new Person(),
+    { due } = p;
+  p.act('startTimer', { minutes: 30 });
+  p.pass(61);
+  const link = p.linkOf('Mia');
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos text']);
+  assert.equal(p.linkOf('Mia'), link);
+  assert.equal(p.due, due);
 });
 test('asking for help twice says contacts know, and sends nothing more', () => {
-  const s = person(); act(s, 'sos', T0); const o = actions.sos(s, T0 + MIN);
-  assert.match(o.error, /already been told you need help/); assert.equal(o.messages, undefined);
+  const p = new Person();
+  p.act('sos');
+  assert.match(p.refused('sos'), /already been told you need help/);
+});
+test('checking in after asking for help goes back to the usual check-ins', () => {
+  const p = new Person(),
+    { due } = p;
+  p.act('sos');
+  p.act('checkIn');
+  assert.equal(p.due, due);
+  assert.equal(p.alerting, false);
 });
