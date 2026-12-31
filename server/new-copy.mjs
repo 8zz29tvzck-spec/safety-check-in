@@ -2,7 +2,7 @@
 import { createHmac, generateKeyPairSync, randomBytes, randomInt } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 const APP_SECRET = randomBytes(32).toString('base64url'),
-  LETTERS = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'; // the same letters as newCode in worker.js
+  LETTERS = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'; // the same letters as newCode in src/auth.js
 const code = Array.from({ length: 10 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
 const VAPID_KEY = JSON.stringify(
   generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' })

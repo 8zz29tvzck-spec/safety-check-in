@@ -7,7 +7,7 @@ import { DAY, HEADERS, MIN, Problem, json } from './http.js';
 import { oldInvites } from './invites.js';
 import { getMeta, setMeta } from './meta.js';
 import { flush, oldMessages } from './outbox.js';
-import { change, countStuck, noteSeen, oldEvents, once, rebuildWatchers, runDue } from './people.js';
+import { change, countStuck, noteSeen, oldEvents, once, repairWatchers, runDue } from './people.js';
 import { renew, signedIn, unusedPhones } from './phones.js';
 import { publicKey } from './push.js';
 import { readLink } from './secrets.js';
@@ -84,8 +84,7 @@ async function cleanUp(env, now) {
     ...oldMessages(env, old, now),
     ...oldEvents(env, old),
     ...oldInvites(env, old),
-    ...unusedPhones(env, now),
-    ...rebuildWatchers(env)
+    ...unusedPhones(env, now)
   ]);
   await setMeta(env, 'last_clean', now);
 }
@@ -108,6 +107,7 @@ export default {
     await flush(env, now);
     await setMeta(env, 'last_run', now);
     await forgetTries(env, now);
+    await repairWatchers(env);
     await cleanUp(env, now);
   }
 };

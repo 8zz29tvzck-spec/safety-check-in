@@ -61,10 +61,11 @@ using('a contact sees the trip plan when the usual check-in is missed first', as
   assert.equal((await see()).plan, undefined);
 });
 
-using('who watches whom is put right each day, whatever an older version of the server left behind', async r => {
+using('who watches whom is put right within a minute, whatever an older version of the server left behind', async r => {
   const a = await alex(r),
     mia = await r.contact(a, 'Mia'),
     sam = await r.contact(a, 'Sam');
+  await r.minutes(1); // the daily tidying is done for today
   const watched = async p => (await p.status()).watching.map(w => w.name);
   await r.db.prepare('DELETE FROM watchers WHERE watcher = ?').bind(mia.id).run();
   await r.db.prepare('INSERT INTO watchers VALUES (?, ?)').bind(mia.id, sam.id).run();
@@ -72,6 +73,10 @@ using('who watches whom is put right each day, whatever an older version of the 
   assert.deepEqual(await watched(sam), ['Alex']); // a row that is wrong shows nothing
   await r.minutes(1);
   assert.deepEqual(await watched(mia), ['Alex']);
+  assert.equal(await r.count('watchers'), 2);
+  await r.db.prepare("CREATE TRIGGER t AFTER INSERT ON watchers BEGIN SELECT RAISE(ABORT, 'written again'); END").run();
+  await r.db.prepare("CREATE TRIGGER u AFTER DELETE ON watchers BEGIN SELECT RAISE(ABORT, 'deleted'); END").run();
+  await r.minutes(1); // nothing is wrong, so nothing is written
   assert.equal(await r.count('watchers'), 2);
 });
 using('the numbered change that adds watchers fills it from the records already there', async r => {

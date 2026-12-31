@@ -1,7 +1,7 @@
 // Who can be a contact, and what contacts with their own account can do to someone else's list.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MOST_CONTACTS, upgrade } from '../src/tracks.js';
+import { MOST_CONTACTS, blank, upgrade } from '../src/tracks.js';
 import { HOUR, MIN, Person, SITUATIONS, brief } from './helpers/person.js';
 
 const names = p => p.s.contacts.map(c => c.name);
@@ -187,3 +187,8 @@ test('"Are you OK?" is refused when it is turned off, during an alert, and from 
 });
 test('how the person checks in is one of two choices', () =>
   assert.match(new Person().refused('method', { method: 'face' }), /Choose how/));
+test('a contact added while an older version ran gets an id of their own', () => {
+  const s = upgrade({ ...blank('Alex', 'UTC'), contacts: [{ id: 2, name: 'Mia' }, { name: 'Sam' }], ids: 3 });
+  assert.deepEqual([s.contacts.map(c => c.id), s.ids], [[2, 3], 4]);
+  assert.deepEqual(upgrade(s), s);
+});

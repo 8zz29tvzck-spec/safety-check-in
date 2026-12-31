@@ -193,14 +193,16 @@ export const forgetPerson = (env, id) => [
   env.DB.prepare('DELETE FROM watchers WHERE owner = ?1 OR watcher = ?1').bind(id)
 ];
 export const oldEvents = (env, old) => [env.DB.prepare('DELETE FROM events WHERE at < ?').bind(old)];
-// The contacts in each record are the truth, and watchers is a copy of them that can be searched. Made again each day, in case an older version of the server ran for a while.
-// Damaged records keep what they had. The same two steps are in migrations/0003_watchers.sql.
-const READABLE = "CASE WHEN json_valid(state) THEN state ELSE '{}' END";
-export const rebuildWatchers = env => [
-  env.DB.prepare(
-    `DELETE FROM watchers WHERE owner NOT IN (SELECT id FROM people WHERE json_type(${READABLE}, '$.contacts') IS NOT 'array')`
-  ),
-  env.DB.prepare(
-    `INSERT OR IGNORE INTO watchers (owner, watcher) SELECT p.id, json_extract(c.value, '$.user') FROM people p, json_each(${READABLE}, '$.contacts') c WHERE json_extract(c.value, '$.user') > 0`
-  )
-];
+// The contacts in each record are the truth, and watchers is a copy of them that can be searched. Checked every minute, in case an older version of the server ran for a while.
+// It writes only what is wrong. Damaged records keep what they had. migrations/0003_watchers.sql fills the table the same way.
+const READABLE = "CASE WHEN json_valid(state) THEN state ELSE '{}' END",
+  TRUE_WATCHERS = `SELECT p.id, json_extract(c.value, '$.user') FROM people p, json_each(${READABLE}, '$.contacts') c WHERE json_extract(c.value, '$.user') > 0`;
+export const repairWatchers = env =>
+  env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM watchers WHERE (owner, watcher) NOT IN (${TRUE_WATCHERS}) AND owner NOT IN (SELECT id FROM people WHERE json_type(${READABLE}, '$.contacts') IS NOT 'array')`
+    ),
+    env.DB.prepare(
+      `INSERT INTO watchers (owner, watcher) SELECT * FROM (${TRUE_WATCHERS}) WHERE true EXCEPT SELECT owner, watcher FROM watchers`
+    )
+  ]);

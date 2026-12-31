@@ -79,10 +79,9 @@ export const addContact = (s, contact) => s.contacts.push({ id: s.ids++, ...cont
 export function upgrade(old) {
   const s = { ...blank(old.name, old.tz), ...old };
   // Contacts used to be known by their place in the list. Those places become the ids, so links already sent still work.
-  if (old.ids == null) {
-    s.contacts = s.contacts.map((c, id) => ({ ...c, id }));
-    s.ids = s.contacts.length;
-  }
+  // Later, a contact has none only if an older version of the server added them.
+  s.ids = old.ids ?? 0;
+  s.contacts = s.contacts.map(c => (c.id == null ? { ...c, id: s.ids++ } : c));
   return s;
 }
 // Changes the list. Anyone who is gone from it leaves every alert too, and those still in it carry on.
