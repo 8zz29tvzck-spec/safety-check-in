@@ -7,7 +7,7 @@ import { DAY, HEADERS, MIN, Problem, json } from './http.js';
 import { oldInvites } from './invites.js';
 import { getMeta, setMeta } from './meta.js';
 import { flush, oldMessages } from './outbox.js';
-import { change, countStuck, noteSeen, oldEvents, once, repairWatchers, runDue } from './people.js';
+import { change, checkReach, countStuck, noteSeen, oldEvents, once, repairWatchers, runDue } from './people.js';
 import { renew, signedIn, unusedPhones } from './phones.js';
 import { publicKey } from './push.js';
 import { readLink } from './secrets.js';
@@ -106,8 +106,9 @@ export default {
     await runDue(env, now);
     await flush(env, now);
     await setMeta(env, 'last_run', now);
-    await forgetTries(env, now);
     await repairWatchers(env);
+    await checkReach(env, now);
+    await forgetTries(env, now);
     await cleanUp(env, now);
   }
 };

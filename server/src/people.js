@@ -1,7 +1,8 @@
 // Each person's record and history, and who watches whom. Only this file reads or writes those tables (people, events, watchers).
 import { MIN, Problem } from './http.js';
 import { adding, cancelling, tellOnce } from './outbox.js';
-import { advanceAll, blank, nextStep, upgrade } from './tracks.js';
+import { reachable } from './phones.js';
+import { advanceAll, blank, nextStep, noteReach, upgrade } from './tracks.js';
 import { readDetails, sealDetails } from './vault.js';
 
 export const MOST_PEOPLE = 10;
@@ -114,6 +115,20 @@ export async function runDue(env, now) {
     } catch (e) {
       console.error(id, e.stack || e);
       await failing(env, id, now).catch(x => console.error(id, x.stack || x));
+    }
+}
+// Tells people whose contact can no longer be reached. Damaged records are left for the checks above to report.
+export async function checkReach(env, now) {
+  const on = await reachable(env),
+    { results } = await env.DB.prepare(
+      'SELECT id, state FROM people WHERE id IN (SELECT owner FROM watchers) ORDER BY id'
+    ).all();
+  for (const row of results)
+    try {
+      const s = readState(row);
+      if (s && noteReach(s, on)) await change(env, row.id, now, x => noteReach(x, on));
+    } catch (e) {
+      console.error(row.id, e.stack || e);
     }
 }
 // Notes when a person's checks began to fail. The next good save clears it. If it lasts, they and whoever runs the server (the first account) are told once a day.

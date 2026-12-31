@@ -81,20 +81,24 @@ export const allSubs = async env =>
   (await env.DB.prepare('SELECT person, endpoint, p256dh, auth FROM subs ORDER BY created DESC').all()).results;
 export const dropSub = (env, endpoint) => env.DB.prepare('DELETE FROM subs WHERE endpoint = ?').bind(endpoint).run();
 
-// For the screens. reachable: everyone whose notifications are on. linked: this phone's are.
+// Everyone whose notifications are on.
+export const reachable = async env =>
+  new Set((await env.DB.prepare('SELECT DISTINCT person FROM subs').all()).results.map(x => x.person));
+
+// For the screens. linked: this phone's notifications are on.
 export async function phonesOf(env, me) {
-  const [devices, subs, linked] = await Promise.all([
+  const [devices, on, linked] = await Promise.all([
     env.DB.prepare(
       'SELECT rowid AS id, label, seen, token_hash = ?2 AS here FROM devices WHERE person = ?1 ORDER BY here DESC, seen DESC'
     )
       .bind(me.person, me.device)
       .all(),
-    env.DB.prepare('SELECT DISTINCT person FROM subs').all(),
+    reachable(env),
     env.DB.prepare('SELECT 1 AS yes FROM subs WHERE person = ? AND device = ?').bind(me.person, me.device).first()
   ]);
   return {
     devices: devices.results.map(x => ({ id: x.id, label: x.label || 'Phone', seen: x.seen || 0, here: !!x.here })),
-    reachable: new Set(subs.results.map(x => x.person)),
+    reachable: on,
     linked: !!linked
   };
 }

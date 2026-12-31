@@ -110,6 +110,17 @@ describe('journeys', { concurrency: 4 }, () => {
     await p.press('Continue');
     await heading(p, "You're checked in");
   });
+  using('a check-in less than an hour early counts, and Home says from when', async r => {
+    const p = await alex(r),
+      { due } = (await p.api('status')).main;
+    await p.getByText('Tap from 8:00 am to do this check-in early').waitFor();
+    await r.setNow(due - 40 * 60000);
+    await p.home();
+    await p.getByText('Tap now and this check-in is done').waitFor();
+    await p.press("I'm OK");
+    await p.getByText('Your next check-in is tomorrow, 9:00 am').waitFor();
+    assert.equal((await p.api('status')).main.due, due + 864e5);
+  });
   using('someone chooses who Get help now alerts, and the screens say the same', async r => {
     const p = await alex(r);
     await p.press('Get help now');

@@ -1670,7 +1670,11 @@ function homeScreen() {
         h(
           'p',
           { cls: 'centre' },
-          m.quick ? 'Leave it unanswered to see each step.' : 'You can tap any time. Your next check-in stays the same.'
+          m.quick
+            ? 'Leave it unanswered to see each step.'
+            : m.due - now() <= d.timing.early * MIN
+              ? 'Tap now and this check-in is done.'
+              : `Tap from ${time(m.due - d.timing.early * MIN)} to do this check-in early. Tapping before then won't change it.`
         ),
       t &&
         box(
