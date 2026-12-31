@@ -36,7 +36,7 @@ test('a new order is used for the next alert', () => {
   const p = new Person(),
     [mia, sam] = p.s.contacts;
   p.act('contacts', { list: [sam, mia] });
-  assert.deepEqual(brief(p.act('sos')), ['Sam sos']);
+  assert.deepEqual(brief(p.act('sos')), ['Sam sos', 'Mia sos']);
 });
 
 test('a contact can leave, and the person is told', () => {

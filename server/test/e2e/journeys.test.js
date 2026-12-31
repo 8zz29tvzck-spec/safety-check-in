@@ -110,6 +110,24 @@ describe('journeys', { concurrency: 4 }, () => {
     await p.press('Continue');
     await heading(p, "You're checked in");
   });
+  using('someone chooses who Get help now alerts, and the screens say the same', async r => {
+    const p = await alex(r);
+    await p.press('Get help now');
+    await p.getByText('We will alert Kim and Jordan at once').waitFor();
+    await p.goto(`${r.base}/#settings`);
+    await p.getByRole('button', { name: /^Who Get help now alerts/ }).click();
+    await heading(p, 'Who does Get help now alert?');
+    await p.getByRole('button', { name: /^In order/ }).click();
+    await p.press('Save');
+    await p.getByLabel('PIN', { exact: true }).fill(PIN);
+    await p.press('Continue');
+    await p.getByText('Contacts in order').waitFor();
+    await p.home();
+    await p.press('Get help now');
+    await p.getByText('If there is no answer, we try Jordan').waitFor();
+    await p.press('Yes, alert them now');
+    await heading(p, 'Kim has been alerted');
+  });
   using('a call for help whose reply is lost is checked, sent once, and shown as sent', async r => {
     const p = await alex(r);
     let lost = 0;
@@ -120,10 +138,10 @@ describe('journeys', { concurrency: 4 }, () => {
     });
     await p.press('Get help now');
     await p.press('Yes, alert them now');
-    await heading(p, /has been alerted/);
+    await heading(p, 'Kim and Jordan have been alerted');
     assert.equal(lost, 2);
     assert.equal(await p.getByText('nothing has changed').count(), 0);
-    assert.equal(await r.db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos'").first('n'), 1);
+    assert.equal(await r.db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos'").first('n'), 2); // Kim and Jordan, once each
   });
   using('a later call for help is never mistaken for a repeat of an earlier one', async r => {
     const p = await alex(r);
@@ -134,14 +152,14 @@ describe('journeys', { concurrency: 4 }, () => {
     const help = async () => {
       await p.press('Get help now');
       await p.press('Yes, alert them now');
-      await heading(p, /has been alerted/);
+      await heading(p, 'Kim and Jordan have been alerted');
     };
     await help();
     await p.unroute('**/api/act');
     await p.api('act', { action: 'checkIn', pin: PIN });
     await heading(p, /9:00 am/);
     await help();
-    assert.equal(await r.db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos'").first('n'), 2);
+    assert.equal(await r.db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos'").first('n'), 4);
   });
   using('with no connection the app never claims to know what happened', async r => {
     const p = await alex(r);

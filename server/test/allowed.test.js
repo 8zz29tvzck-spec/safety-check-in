@@ -12,7 +12,15 @@ const on = 'already on',
   running = 'already running',
   endTimer = 'End your timer first',
   fixed = "can't be moved now";
-const always = { begin: on, checkIn: 'yes', sos: 'yes', method: 'yes', asks: 'yes', resume: notPaused };
+const always = {
+  begin: on,
+  checkIn: 'yes',
+  sos: 'yes',
+  method: 'yes',
+  asks: 'yes',
+  helpOrder: 'yes',
+  resume: notPaused
+};
 const noTimerRunning = { endTimer: noTimer, addTime: noTimer, startTimer: 'yes' };
 const timerRunning = { endTimer: 'yes', addTime: 'yes', startTimer: running, quickTest: endTimer };
 const quiet = { stop: 'yes', pause: 'yes', postpone: 'yes', settings: 'yes', contacts: 'yes', quickTest: 'yes' };
@@ -40,7 +48,8 @@ const EXPECTED = {
     begin: 'yes',
     contacts: 'yes',
     method: 'yes',
-    asks: 'yes'
+    asks: 'yes',
+    helpOrder: 'yes'
   },
   waiting: { ...always, ...quiet, ...noTimerRunning },
   reminded: { ...always, ...waitingForAnswer, ...noTimerRunning },
@@ -85,7 +94,7 @@ test('the app is told exactly what the server would allow', () => {
   }
 });
 test('what needs the PIN: always, only when it proves who is answering, or never', () => {
-  const always = ['stop', 'pause', 'settings', 'contacts', 'method'],
+  const always = ['stop', 'pause', 'settings', 'contacts', 'method', 'helpOrder'],
     answer = ['checkIn', 'endTimer', 'addTime', 'postpone'];
   const pins = p => Object.keys(REQUESTS).filter(k => needsPin(p.s, k));
   assert.deepEqual(pins(SITUATIONS.waiting()).sort(), [...always].sort());

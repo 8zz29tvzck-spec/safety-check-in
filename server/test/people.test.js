@@ -131,7 +131,13 @@ using('a real contact is alerted on their own phone only', async r => {
   const { a, mia } = await pair(r);
   assert.equal((await a.status()).contacts[0].ready, true);
   await a.act('sos');
-  assert.deepEqual([a.news(), mia.got.map(m => m.title)], [[], ['Alex needs help']]);
+  assert.deepEqual(
+    [a.news(), mia.got.map(m => m.title)],
+    [
+      ['TEST, app message to Kim: Alex needs help'], // Kim is pretend
+      ['Alex needs help']
+    ]
+  );
   const link = mia.link(/Alex/),
     d = await link.see();
   assert.deepEqual([d.live, d.you, d.pretend, d.test], [true, 'Mia', false, false]);
@@ -139,7 +145,7 @@ using('a real contact is alerted on their own phone only', async r => {
   assert.equal((await mia.status()).watching[0].alert, `/c#${link.id}`);
   assert.equal((await a.status()).messages.find(m => /^To Mia/.test(m.title)).link, '/');
   await link.says('handle');
-  assert.deepEqual(a.news(), ['Mia is handling it']);
+  assert.ok(a.news().includes('Mia is handling it'));
   mia.news();
   await a.act('checkIn', { pin: PIN });
   assert.deepEqual(mia.news(), ['All clear']);
@@ -200,6 +206,7 @@ using('a contact can stop, and the person is told', async r => {
 });
 using('a contact can stop during an alert, and the next contact is alerted', async r => {
   const { a, mia } = await pair(r);
+  await a.act('helpOrder', { all: false, pin: PIN });
   await a.act('sos');
   const link = mia.link(/Alex/);
   assert.equal((await mia.call('leave', { id: a.id })).status, 200);
@@ -209,6 +216,7 @@ using('a contact can stop during an alert, and the next contact is alerted', asy
 });
 using('an alert that was on before contacts had permanent ids carries on, with the same links', async r => {
   const { a, mia } = await pair(r);
+  await a.act('helpOrder', { all: false, pin: PIN });
   await a.act('sos');
   const link = mia.link(/Alex/),
     s = JSON.parse(await r.db.prepare('SELECT state FROM people WHERE id = 1').first('state'));

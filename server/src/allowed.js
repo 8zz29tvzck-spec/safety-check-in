@@ -38,6 +38,7 @@ const TABLE = {
   },
   method: { pin: 'always', whenOff: true },
   asks: { whenOff: true },
+  helpOrder: { pin: 'always', whenOff: true },
   startTimer: {
     no: x => (x.timer ? 'A timer is already running.' : (x.test || x.alert) && 'Check in first, then start a timer.')
   },

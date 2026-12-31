@@ -111,12 +111,12 @@ using('a repeat of the same request changes nothing the second time', async r =>
   assert.equal(twice.d.timer.due, once.d.timer.due);
   assert.equal((await a.act('addTime', { key: 'k3' })).d.timer.due, once.d.timer.due + 30 * MIN);
 });
-using('a repeated call for help reports success and sends one message', async r => {
+using('a repeated call for help reports success and tells each contact once', async r => {
   const a = r.phone();
   await a.signIn();
   const both = await Promise.all([a.act('sos', { key: 'k1' }), a.act('sos', { key: 'k1' })]);
   assert.equal(count(both, 200), 2);
-  assert.equal(await r.db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos'").first('n'), 1);
+  assert.equal(await r.db.prepare("SELECT COUNT(*) n FROM outbox WHERE kind = 'sos'").first('n'), 2); // Kim and Jordan
 });
 using("a contact's repeated reply reports the result instead of an error", async r => {
   const a = r.phone();
