@@ -103,6 +103,7 @@ function move(p, { roll, pick }) {
         hours: pick([1, 24, 72]),
         method: 'tap',
         on: true,
+        all: pick([true, false]),
         ...(action === 'settings' ? { time: pick(['07:00', '21:30']), grace: pick([15, 60]) } : {})
       });
   }

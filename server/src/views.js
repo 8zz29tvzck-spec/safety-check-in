@@ -62,6 +62,7 @@ export async function homeView(env, me, now) {
     last: s.last,
     watching: await Promise.all(watched.map(p => watching(env, p, id, now))),
     noAsks: s.noAsks,
+    helpAll: s.helpAll,
     ask: s.ask,
     most: MOST_CONTACTS,
     contacts: s.contacts.map(c => (c.user ? { ...c, ready: reachable.has(c.user) } : c)),

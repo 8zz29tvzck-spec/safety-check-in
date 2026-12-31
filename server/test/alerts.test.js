@@ -130,7 +130,7 @@ using('two calls for help at once cannot both win', async r => {
   const a = await r.alex(),
     all = await Promise.all([a.act('sos'), a.act('sos'), a.act('sos')]);
   assert.deepEqual(all.map(x => x.status).sort(), [200, 409, 409]);
-  assert.equal(await r.count('outbox', "kind = 'sos'"), 1);
+  assert.equal(await r.count('outbox', "kind = 'sos'"), 2); // Kim and Jordan, once each
 });
 
 using('a failed message is tried again until it gets through, and only once', async r => {

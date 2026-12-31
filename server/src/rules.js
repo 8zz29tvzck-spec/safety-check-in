@@ -290,7 +290,7 @@ function alertNext(s, now, out) {
   if (list.every(c => s.cant.includes(c.id))) s.cant = [];
   let i = (list.findIndex(c => c.id === s.turn) + 1) % n;
   while (s.cant.includes(list[i].id)) i = (i + 1) % n;
-  const { id, name, user } = list[i],
+  const { id } = list[i],
     again = s.told.includes(id);
   s.alertedAt ||= now;
   Object.assign(s, {
@@ -299,9 +299,17 @@ function alertNext(s, now, out) {
     handler: -1,
     next: now + (now - s.alertedAt >= t.repeatFor * MIN ? t.slowRepeat : t.nextContactAfter) * MIN
   });
-  const by = ask(s, id, again ? 'again' : s.sos ? 'sos' : 'alert', now, out);
+  tell(s, list[i], again ? 'again' : s.sos ? 'sos' : 'alert', now, out);
+}
+function tell(s, { id, name, user }, kind, now, out) {
+  const by = ask(s, id, kind, now, out),
+    again = s.told.includes(id);
   if (!again) s.told.push(id);
   out.events.push(`${name} alerted${again ? ' again' : ''} by ${by === 'app' || user ? 'notification' : 'text'}`);
+}
+// A call for help to every contact at once.
+function tellEveryone(s, now, out) {
+  s.contacts.forEach(c => tell(s, c, 'sos', now, out));
 }
 function cannotHelp(s, id, now, out) {
   s.cant.push(id);
@@ -467,15 +475,21 @@ export const moves = {
         testEnds: 0,
         cant: [],
         asked: false,
-        ...(handled ? {} : { phase: 'alert', handler: -1 })
+        ...(handled ? {} : { phase: 'alert', handler: -1 }),
+        // Reminders start again from the first contact, unless someone is handling it.
+        ...(s.helpAll && !handled ? { turn: -1 } : {})
       });
       s.next = now + (handled ? TIMING.normal.updateAfter : TIMING.normal.nextContactAfter) * MIN;
-      s.told.forEach(id => ask(s, id, 'sos', now, out));
+      if (s.helpAll) tellEveryone(s, now, out);
+      else s.told.forEach(id => ask(s, id, 'sos', now, out));
       return out;
     }
     schedule(s, now);
     Object.assign(s, { sos: true, due: now });
-    alertNext(s, now, out);
+    if (s.helpAll) {
+      Object.assign(s, { phase: 'alert', alertedAt: now, next: now + TIMING.normal.nextContactAfter * MIN });
+      tellEveryone(s, now, out);
+    } else alertNext(s, now, out);
     return out;
   },
   pause(s, now, { hours, tell }) {

@@ -769,13 +769,19 @@ const screens = {
   help: () => [
     H([d.main, d.timer].some(t => t?.live) ? 'Tell them you need help?' : 'Alert your contacts now?'),
     [d.main, d.timer].some(t => t?.live)
-      ? T('Everyone already alerted will be told that you are asking for help. If there is no answer, we keep trying.')
+      ? T(
+          d.helpAll
+            ? 'All your contacts will be told that you are asking for help. If there is no answer, we keep trying.'
+            : 'Everyone already alerted will be told that you are asking for help. If there is no answer, we keep trying.'
+        )
       : !d.contacts[0]
         ? T('You have no contacts for us to alert. You can still text someone from your own phone.')
-        : T(
-            `We will ${firstHow(d.contacts[0])}.`,
-            d.contacts[1] ? ` If there is no answer, we try ${and(d.contacts.slice(1).map(c => c.name))}.` : ''
-          ),
+        : d.helpAll && d.contacts[1]
+          ? T(`We will alert ${and(d.contacts.map(c => c.name))} at once, and keep trying until someone responds.`)
+          : T(
+              `We will ${firstHow(d.contacts[0])}.`,
+              d.contacts[1] ? ` If there is no answer, we try ${and(d.contacts.slice(1).map(c => c.name))}.` : ''
+            ),
     d.contacts.length > 0 && whoIsReal(),
     box('peach', lab('In immediate danger?'), T('Call 000 yourself. This app does not contact police.')),
     d.contacts.length > 0 &&
@@ -866,6 +872,9 @@ const screens = {
       list(
         'You and others',
         off && card('Check-in method and PIN', d.plan.method === 'pin' ? 'PIN' : 'One tap', () => go('method')),
+        card('Who Get help now alerts', d.helpAll ? 'All contacts at once' : 'Contacts in order', () =>
+          go('helpOrder')
+        ),
         card('I have an invitation code', "To be someone's contact", () => go('join')),
         card('Your account', 'Sign-in code, turning off and deleting', () => go('account'))
       ),
@@ -981,6 +990,29 @@ const screens = {
       btn('Cancel', () => go('settings'))
     ];
   },
+  helpOrder: () => {
+    form.all ??= d.helpAll;
+    return [
+      H('Who does Get help now alert?'),
+      pick(
+        [
+          [true, 'All contacts at once', 'Quickest way to reach someone'],
+          [
+            false,
+            'In order',
+            `Your first contact, then the next after ${d.timing.nextContactAfter} minutes without an answer`
+          ]
+        ],
+        form.all,
+        v => {
+          form.all = v;
+        }
+      ),
+      P('If you miss a check-in, contacts are always alerted in order.'),
+      btn('Save', () => act('helpOrder', { all: form.all }, 'Saved.', 'settings'), 'main'),
+      btn('Cancel', () => go('settings'))
+    ];
+  },
   method: () => {
     form.method ??= d.plan.method;
     return [
@@ -1019,7 +1051,7 @@ const screens = {
       H('Contacts'),
       P(
         l.length > 1
-          ? 'We alert them in this order.'
+          ? `If you miss a check-in, we alert them in this order.${d.helpAll ? ' Get help now alerts all of them at once.' : ' Get help now uses the same order.'}`
           : l.length
             ? 'We alert them if you miss a check-in.'
             : 'You have no contacts, so nobody is told if you miss a check-in.'
@@ -1756,6 +1788,7 @@ const TABS = {
 const UP = {
   schedule: 'settings',
   method: 'settings',
+  helpOrder: 'settings',
   details: 'settings',
   notifications: 'settings',
   quick: 'settings',

@@ -4,7 +4,7 @@ import { oneLine } from './text.js';
 import { TIMER_MINUTES, advance, isLive, letter, calm, moves as one, nextAt, open, withdraw } from './rules.js';
 
 const MIN = 60000;
-const SHARED = ['name', 'tz', 'contacts', 'time', 'grace', 'every', 'days', 'quiet', 'method'];
+const SHARED = ['name', 'tz', 'contacts', 'time', 'grace', 'every', 'days', 'quiet', 'method', 'helpAll'];
 const COUNTERS = ['seq', 'runs'];
 
 export const sideOf = s => s.side && { ...Object.fromEntries([...SHARED, ...COUNTERS].map(k => [k, s[k]])), ...s.side };
@@ -60,6 +60,7 @@ export const blank = (name, tz) => ({
   quiet: null,
   method: 'tap',
   noAsks: false,
+  helpAll: true, // Get help now alerts every contact at once, not one after another.
   ask: null,
   last: 0,
   phase: 'off',
@@ -162,6 +163,11 @@ export const moves = {
   asks(s, now, { on }) {
     s.noAsks = !on;
     return { events: [on ? 'Contacts can ask if you are OK' : 'Contacts can no longer ask if you are OK'] };
+  },
+  helpOrder(s, now, { all }) {
+    if (typeof all !== 'boolean') return { error: 'Choose who we alert first.' };
+    s.helpAll = all;
+    return { events: [all ? 'Get help now alerts all contacts at once' : 'Get help now alerts contacts in order'] };
   },
   // One tap answers everything that is waiting for an answer. A timer that is still running carries on.
   checkIn(s, now) {

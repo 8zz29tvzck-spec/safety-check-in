@@ -105,7 +105,16 @@ describe('small screens and large text', { concurrency: 2 }, () => {
           access: 'Key under the frangipani',
           care: ''
         });
-        for (const page of ['/', '/#details', '/#notifications', '/#steps', '/#settings']) {
+        for (const page of [
+          '/',
+          '/#details',
+          '/#notifications',
+          '/#steps',
+          '/#settings',
+          '/#helpOrder',
+          '/#contacts',
+          '/#help'
+        ]) {
           await p.show(page);
           assert.deepEqual(await faults(p), [], page);
         }

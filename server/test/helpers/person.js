@@ -205,6 +205,7 @@ export const REQUESTS = {
   contacts: { list: [{ name: 'Kim' }] },
   method: { method: 'pin' },
   asks: { on: false },
+  helpOrder: { all: false },
   startTimer: { minutes: 30 },
   endTimer: {},
   addTime: {}

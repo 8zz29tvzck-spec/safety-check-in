@@ -82,15 +82,78 @@ test('a quick test keeps a check-in that was moved', () => {
   assert.equal(p.due, due);
 });
 
-test('get help now alerts the first contact at once, then the next', () => {
-  const p = new Person(),
+const inOrder = (...a) => {
+  const p = new Person(...a);
+  p.act('helpOrder', { all: false });
+  return p;
+};
+test('get help now alerts every contact at once', () => {
+  const p = new Person({ contacts: ['Mia', 'Sam', { name: 'Kim' }] }),
+    { now } = p;
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos', 'Sam sos', 'Kim sos text']);
+  p.opens('Sam');
+  p.pass(11);
+  // Then each is reminded in turn until someone takes it on.
+  assert.deepEqual(p.log(now, now + 1), ['2 Mia sos text', '5 Mia again text', '10 Sam again']);
+});
+test('get help now can go to contacts in order instead', () => {
+  const p = inOrder(),
     { now } = p;
   assert.deepEqual(brief(p.act('sos')), ['Mia sos']);
   p.pass(6);
   assert.deepEqual(p.log(now, now + 1), ['2 Mia sos text', '5 Sam sos']);
+  p.act('checkIn');
+  p.act('helpOrder', { all: true });
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos', 'Sam sos']);
 });
-test('get help now works while a timer runs, and leaves the timer running', () => {
+test('a missed check-in still goes to contacts in order', () => {
   const p = new Person();
+  p.until(p.due + 31 * MIN);
+  assert.deepEqual(brief(p.sent.filter(m => m.to !== 'Alex')), ['Mia alert']);
+});
+test('when everyone was told at once, one who can not help does not hurry the others', () => {
+  for (const who of ['Mia', 'Sam']) {
+    const p = new Person();
+    p.act('sos');
+    p.pass(1);
+    assert.deepEqual(p.says(who, 'cant'), []);
+    const { now } = p,
+      other = who === 'Mia' ? 'Sam' : 'Mia';
+    p.pass(4);
+    assert.ok(p.log(now, now + 1).includes(`4 ${other} again text`));
+  }
+});
+test('when everyone was told at once, all of them hear who is handling it and that it is over', () => {
+  const p = new Person({ contacts: ['Mia', 'Sam', 'Lee'] });
+  p.act('sos');
+  assert.deepEqual(brief(p.says('Sam', 'handle')), ['Mia handling text', 'Lee handling text', 'Alex handling']);
+  assert.deepEqual(
+    p.act('checkIn').map(m => `${m.to} ${m.kind}`),
+    ['Mia clear', 'Sam clear', 'Lee clear']
+  );
+});
+test('help during an alert or a timer also reaches contacts who were not told yet', () => {
+  const p = new Person();
+  p.until(p.due + 31 * MIN);
+  assert.deepEqual(brief(p.act('sos')), ['Mia sos text', 'Sam sos']);
+  const t = new Person();
+  t.act('startTimer', { minutes: 30 });
+  t.pass(61);
+  assert.deepEqual(brief(t.act('sos')), ['Mia sos text', 'Sam sos']);
+});
+test('help for everyone while a contact is handling it: if they then drop out, the next contact is alerted now', () => {
+  for (const drop of [p => p.says('Mia', 'cant'), p => p.between('leave', 'Mia').sent]) {
+    const p = new Person();
+    p.until(p.due + 31 * MIN);
+    p.says('Mia', 'handle');
+    assert.deepEqual(brief(p.act('sos')), ['Mia sos', 'Sam sos']);
+    assert.ok(brief(drop(p)).some(m => m.startsWith('Sam again')));
+  }
+});
+test('who hears first is one of two choices', () =>
+  assert.match(new Person().refused('helpOrder', { all: 'maybe' }), /Choose who/));
+test('get help now works while a timer runs, and leaves the timer running', () => {
+  const p = inOrder();
   p.act('startTimer', { minutes: 30 });
   assert.deepEqual(brief(p.act('sos')), ['Mia sos']);
   assert.ok(p.timer);
@@ -107,7 +170,7 @@ test('help during an alert goes to everyone already told', () => {
   assert.deepEqual(p.log(now, now + 1), ['5 Mia again text']); // and it carries on from there
 });
 test('help during a quick test is real, and never ends by itself', () => {
-  const p = new Person();
+  const p = inOrder();
   during(p);
   assert.deepEqual(brief(p.act('sos')), ['Mia sos text']);
   const { length } = p.sent;
@@ -118,7 +181,7 @@ test('help during a quick test is real, and never ends by itself', () => {
   assert.ok(after.every(m => !m.quick && m.kind !== 'testOver'));
 });
 test('help while a contact is handling it tells them, and they keep handling it', () => {
-  const p = new Person();
+  const p = inOrder();
   p.until(p.due + 31 * MIN);
   p.says('Mia', 'handle');
   p.pass(20);
@@ -128,7 +191,7 @@ test('help while a contact is handling it tells them, and they keep handling it'
   assert.deepEqual(p.log(now, now + 1), ['2 Mia sos text', '30 Mia update']);
 });
 test('help asks a contact who could not help before', () => {
-  const p = new Person();
+  const p = inOrder();
   p.until(p.due + 31 * MIN);
   p.says('Mia', 'cant');
   assert.deepEqual(brief(p.act('sos')), ['Mia sos', 'Sam sos text']);
@@ -137,7 +200,7 @@ test('help asks a contact who could not help before', () => {
   assert.ok(p.sent.slice(length).some(m => m.to === 'Mia'));
 });
 test("help during a timer's alert goes to the contacts on that alert", () => {
-  const p = new Person(),
+  const p = inOrder(),
     { due } = p;
   p.act('startTimer', { minutes: 30 });
   p.pass(61);
